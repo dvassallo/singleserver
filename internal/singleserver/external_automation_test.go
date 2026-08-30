@@ -42,7 +42,7 @@ func TestDoctorSkipsTailscaleAndGitHubInExternalTriggersMode(t *testing.T) {
 	}
 
 	var tsOut bytes.Buffer
-	if !doctorTailscale(&tsOut, 2) {
+	if !doctorTailscale(&tsOut, 2, false) {
 		t.Fatalf("expected doctorTailscale to succeed in external triggers mode, got:\n%s", tsOut.String())
 	}
 	if !strings.Contains(tsOut.String(), "tailscale\tsetup\tskipped\t-\texternal triggers enabled") {
