@@ -152,7 +152,8 @@ func (o editOptions) hasSettingFlags() bool {
 		o.buildSet ||
 		o.startSet ||
 		o.staticDirSet ||
-		o.appPortSet
+		o.appPortSet ||
+		o.deployTimeoutSet
 }
 
 func applyEditOptions(app AppConfig, opts editOptions) (AppConfig, error) {
