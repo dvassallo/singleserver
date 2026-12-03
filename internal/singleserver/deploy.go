@@ -71,6 +71,18 @@ func (m *DeployManager) worker(appName string, queue <-chan DeployRequest) {
 	}
 }
 
+// reportStatus asks for the token again: a deploy can outlive the cached
+// installation token it started with, and GitHub rejects an expired one.
+func (m *DeployManager) reportStatus(req DeployRequest, state string, description string) {
+	token, err := m.github.DeployToken(req.InstallationID)
+	if err == nil {
+		err = m.github.CreateCommitStatus(req.Repo, req.SHA, token, state, description)
+	}
+	if err != nil {
+		m.logger.Printf("[deploy:%s] could not report %s status to GitHub: %v", req.RunID, state, err)
+	}
+}
+
 func (m *DeployManager) run(req DeployRequest) (DeployTiming, error) {
 	start := time.Now()
 	m.logger.Printf("[deploy:%s] start %s@%s (%s) -> %s", req.RunID, req.Repo, req.SHA, req.Branch, req.App.Name)
@@ -88,12 +100,12 @@ func (m *DeployManager) run(req DeployRequest) (DeployTiming, error) {
 		err = m.runHealthcheck(req.App, req.RunID)
 	}
 	if err != nil {
-		_ = m.github.CreateCommitStatus(req.Repo, req.SHA, token, "failure", "Single Server deploy failed: "+err.Error())
+		m.reportStatus(req, "failure", "Single Server deploy failed: "+err.Error())
 		m.logger.Printf("[deploy:%s] failed after %dms: %v", req.RunID, time.Since(start).Milliseconds(), err)
 		return DeployTiming{}, err
 	}
 
-	_ = m.github.CreateCommitStatus(req.Repo, req.SHA, token, "success", fmt.Sprintf("Single Server deployed in %dms", timing.TotalMS))
+	m.reportStatus(req, "success", fmt.Sprintf("Single Server deployed in %dms", timing.TotalMS))
 	m.logger.Printf("[deploy:%s] success total_ms=%d", req.RunID, timing.TotalMS)
 	return timing, nil
 }
