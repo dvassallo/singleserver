@@ -69,16 +69,33 @@ func cliEnv(args []string, w io.Writer) error {
 		writeCheck(w, app.Name, "env", "ok", key, "set")
 		writeCheck(w, app.Name, "next", "pending", "deploy with `singleserver deploy "+app.Repo+"`")
 	case "list":
-		if len(args) != 2 {
-			return errors.New("usage: singleserver env list <app>")
+		keysOnly := false
+		listArgs := []string{}
+		for _, a := range args[2:] {
+			if a == "--keys-only" {
+				keysOnly = true
+			} else {
+				listArgs = append(listArgs, a)
+			}
+		}
+		if len(listArgs) != 0 {
+			return errors.New("usage: singleserver env list <app> [--keys-only]")
 		}
 		values, err := loadAppEnv(app.Name)
 		if err != nil {
 			return err
 		}
+		vars := make([]EnvVarView, 0, len(values))
 		for _, key := range sortedEnvKeys(values) {
-			fmt.Fprintf(w, "%s=%s\n", key, values[key])
+			v := EnvVarView{Key: key}
+			if !keysOnly {
+				v.Value = values[key]
+			}
+			vars = append(vars, v)
 		}
+		out, owned := asOutput(w)
+		out.listEnv(app.Name, vars, keysOnly)
+		return flushIfOwned(out, owned)
 	case "unset":
 		if len(args) < 3 && prompting {
 			key, err := p.askRequired("Env key")

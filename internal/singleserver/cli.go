@@ -31,8 +31,12 @@ func RunCLI(args []string, logger *log.Logger) error {
 	if jsonOut {
 		useColor = false
 		out = newJSONOutput(os.Stdout)
-		// JSON output implies machine use; never block on a prompt.
+		// JSON output implies machine use; never block on a prompt, and route
+		// operational logs to stderr so stdout stays strictly valid JSON.
 		args = append([]string{"--non-interactive"}, args...)
+		if logger != nil && logger.Writer() == os.Stdout {
+			logger = log.New(os.Stderr, logger.Prefix(), logger.Flags())
+		}
 	} else {
 		out = newTextOutput(os.Stdout)
 	}
@@ -205,11 +209,21 @@ func cliList(w io.Writer) error {
 	views := make([]AppView, 0, len(config.Apps))
 	for _, app := range config.Apps {
 		views = append(views, AppView{
-			Name:   app.Name,
-			Repo:   app.Repo,
-			Branch: app.Branch,
-			Hosts:  app.Hosts,
-			State:  listStateWord(appSummaryStatus(app, containers, containerErr, journal)),
+			Name:            app.Name,
+			Repo:            app.Repo,
+			Branch:          app.Branch,
+			Hosts:           app.Hosts,
+			State:           listStateWord(appSummaryStatus(app, containers, containerErr, journal)),
+			AppPort:         app.AppPort,
+			Healthcheck:     app.Healthcheck,
+			HealthcheckPath: app.HealthcheckPath,
+			Runtime:         app.Runtime,
+			InstallCommand:  app.InstallCommand,
+			BuildCommand:    app.BuildCommand,
+			StartCommand:    app.StartCommand,
+			StaticDir:       app.StaticDir,
+			DeployTimeout:   app.DeployTimeout,
+			Storage:         app.Storage,
 		})
 	}
 	out.listApps(views)
@@ -397,11 +411,7 @@ func cliDeploy(args []string, w io.Writer, logger *log.Logger) error {
 	repo := app.Repo
 
 	github := NewGitHubClient(envDefault("SINGLESERVER_STATE_DIR", "/etc/singleserver"))
-	installationID, err := github.RepositoryInstallationID(repo)
-	if err != nil {
-		return err
-	}
-	token, err := github.DeployToken(installationID)
+	installationID, token, err := github.AuthForRepo(repo)
 	if err != nil {
 		return err
 	}
@@ -415,9 +425,12 @@ func cliDeploy(args []string, w io.Writer, logger *log.Logger) error {
 		}
 		ref = defaultBranch
 	}
-	sha, err := github.CommitSHA(repo, ref, token)
-	if err != nil {
-		return err
+	sha := strings.TrimSpace(os.Getenv("SINGLESERVER_COMMIT_SHA"))
+	if sha == "" {
+		sha, err = github.CommitSHA(repo, ref, token)
+		if err != nil {
+			return err
+		}
 	}
 
 	manager := NewDeployManager(logger, github)
@@ -427,6 +440,7 @@ func cliDeploy(args []string, w io.Writer, logger *log.Logger) error {
 		Branch:         ref,
 		SHA:            sha,
 		InstallationID: installationID,
+		Token:          token,
 		RunID:          fmt.Sprintf("%s-manual-%d", app.Name, time.Now().UnixMilli()),
 	})
 	if err != nil {

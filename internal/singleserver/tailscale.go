@@ -246,6 +246,15 @@ func defaultTailscaleAuthKey() string {
 }
 
 func doctorTailscale(w io.Writer, appCount int) bool {
+	if externalTriggersEnabled() {
+		if status, err := currentTailscaleStatus(); err == nil && tailscaleRunning(status) {
+			writeCheck(w, "tailscale", "status", "ok", tailscaleStatusName(status))
+			reportTailscaleKeyExpiry(w, status)
+		} else {
+			writeCheck(w, "tailscale", "setup", "skipped", "-", "external triggers enabled")
+		}
+		return true
+	}
 	if _, err := commandOutputFunc(5*time.Second, "tailscale", "version"); err != nil {
 		status := "pending"
 		if appCount > 0 {

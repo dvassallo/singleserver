@@ -33,6 +33,7 @@ type DeployRequest struct {
 	Branch         string
 	SHA            string
 	InstallationID int64
+	Token          string
 	RunID          string
 }
 
@@ -72,28 +73,46 @@ func (m *DeployManager) worker(appName string, queue <-chan DeployRequest) {
 }
 
 func (m *DeployManager) run(req DeployRequest) (DeployTiming, error) {
+	unlock, err := acquireAppDeployLock(req.App.Name)
+	if err != nil {
+		m.logger.Printf("[deploy:%s] failed to acquire deploy lock: %v", req.RunID, err)
+		return DeployTiming{}, err
+	}
+	defer unlock()
+
 	start := time.Now()
 	m.logger.Printf("[deploy:%s] start %s@%s (%s) -> %s", req.RunID, req.Repo, req.SHA, req.Branch, req.App.Name)
 
-	token, err := m.github.DeployToken(req.InstallationID)
-	if err != nil {
-		m.logger.Printf("[deploy:%s] failed to get GitHub token: %v", req.RunID, err)
-		return DeployTiming{}, err
+	token := strings.TrimSpace(req.Token)
+	if token == "" {
+		var tokenErr error
+		token, tokenErr = m.github.DeployToken(req.InstallationID)
+		if tokenErr != nil {
+			m.logger.Printf("[deploy:%s] failed to get GitHub token: %v", req.RunID, tokenErr)
+			return DeployTiming{}, tokenErr
+		}
 	}
 
-	_ = m.github.CreateCommitStatus(req.Repo, req.SHA, token, "pending", "Single Server deploying "+req.App.Name)
+	skipStatus := truthyEnv("SINGLESERVER_SKIP_COMMIT_STATUS")
+	if !skipStatus {
+		_ = m.github.CreateCommitStatus(req.Repo, req.SHA, token, "pending", "Single Server deploying "+req.App.Name)
+	}
 
 	timing, err := m.runKamal(req, token)
 	if err == nil {
 		err = m.runHealthcheck(req.App, req.RunID)
 	}
 	if err != nil {
-		_ = m.github.CreateCommitStatus(req.Repo, req.SHA, token, "failure", "Single Server deploy failed: "+err.Error())
+		if !skipStatus {
+			_ = m.github.CreateCommitStatus(req.Repo, req.SHA, token, "failure", "Single Server deploy failed: "+err.Error())
+		}
 		m.logger.Printf("[deploy:%s] failed after %dms: %v", req.RunID, time.Since(start).Milliseconds(), err)
 		return DeployTiming{}, err
 	}
 
-	_ = m.github.CreateCommitStatus(req.Repo, req.SHA, token, "success", fmt.Sprintf("Single Server deployed in %dms", timing.TotalMS))
+	if !skipStatus {
+		_ = m.github.CreateCommitStatus(req.Repo, req.SHA, token, "success", fmt.Sprintf("Single Server deployed in %dms", timing.TotalMS))
+	}
 	m.logger.Printf("[deploy:%s] success total_ms=%d", req.RunID, timing.TotalMS)
 	return timing, nil
 }

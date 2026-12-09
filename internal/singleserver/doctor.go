@@ -311,9 +311,29 @@ var githubHookConfigFunc = func(github *GitHubClient) (*GitHubHookConfig, error)
 	return github.HookConfig()
 }
 
+func externalTriggersEnabled() bool {
+	if truthyEnv("SINGLESERVER_EXTERNAL_TRIGGERS") {
+		return true
+	}
+	env, err := loadServiceEnv()
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(env["SINGLESERVER_EXTERNAL_TRIGGERS"])) {
+	case "1", "true", "yes", "y", "on":
+		return true
+	default:
+		return false
+	}
+}
+
 func doctorGitHubSetup(w io.Writer, github *GitHubClient, appCount int, expectedWebhookURL string) bool {
 	secrets, err := github.LoadSecrets()
 	if err != nil {
+		if externalTriggersEnabled() {
+			writeCheck(w, "github", "setup", "skipped", "-", "external triggers enabled")
+			return true
+		}
 		status := "pending"
 		if appCount > 0 {
 			status = "failed"
@@ -423,6 +443,12 @@ func daemonHealthStatus(port string) (string, error) {
 }
 
 func doctorGitHubInstallation(w io.Writer, github *GitHubClient, app AppConfig) bool {
+	if externalTriggersEnabled() {
+		if _, err := github.LoadSecrets(); err != nil {
+			writeCheck(w, app.Name, "github_installation", "skipped", "-", "external triggers enabled")
+			return true
+		}
+	}
 	installationID, err := github.RepositoryInstallationID(app.Repo)
 	if err != nil {
 		writeCheck(w, app.Name, "github_installation", "failed", err.Error())

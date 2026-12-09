@@ -303,8 +303,9 @@ var cliCommands = []*command{
 			{
 				Name:    "list",
 				Summary: "List environment variables",
-				Usage:   "<app>",
+				Usage:   "<app> [--keys-only]",
 				Args:    []argSpec{{"<app>", "App to read"}},
+				Flags:   []flagSpec{{"--keys-only", "List variable names without values"}},
 			},
 			{
 				Name:    "unset",
@@ -360,6 +361,17 @@ var cliCommands = []*command{
 		Args:    []argSpec{{"<app>", "App whose storage to snapshot"}},
 		Run: func(args []string, w io.Writer, logger *log.Logger) error {
 			return cliBackup(args, w)
+		},
+	},
+	{
+		Name:    "backups",
+		Group:   "Resources",
+		Summary: "List app storage backups",
+		Usage:   "[app]",
+		Long:    "List available storage backup archives under the backups directory, newest first.",
+		Args:    []argSpec{{"[app]", "Limit listing to one app"}},
+		Run: func(args []string, w io.Writer, logger *log.Logger) error {
+			return cliBackups(args, w)
 		},
 	},
 	{
