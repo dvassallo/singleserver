@@ -297,8 +297,12 @@ var cliCommands = []*command{
 			{
 				Name:    "set",
 				Summary: "Set an environment variable",
-				Usage:   "<app> KEY=value",
-				Args:    []argSpec{{"<app>", "App to update"}, {"KEY=value", "Variable name and value"}},
+				Usage:   "<app> <KEY=value | KEY --stdin | KEY --from-env | --stdin>",
+				Args:    []argSpec{{"<app>", "App to update"}, {"KEY=value", "Variable name and value (or KEY with --stdin / --from-env)"}},
+				Flags: []flagSpec{
+					{"--stdin", "Read value for KEY from stdin, or KEY=value lines when KEY is omitted"},
+					{"--from-env", "Read value for KEY from the matching environment variable"},
+				},
 			},
 			{
 				Name:    "list",
