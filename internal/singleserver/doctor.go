@@ -76,7 +76,7 @@ func cliDoctor(args []string, w io.Writer) error {
 		if !doctorCheckout(w, app) {
 			failed = true
 		}
-		status, detail := lastDeployStatusFromJournal(app.Name, journal)
+		status, detail := lastDeployStatusForApp(app.Name, journal)
 		writeCheck(w, app.Name, "last_deploy", status, detail)
 		if status == "failed" {
 			failed = true

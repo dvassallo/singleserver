@@ -216,7 +216,7 @@ var cliCommands = []*command{
 		Group:   "Monitoring",
 		Summary: "Show recent deploy or runtime logs",
 		Usage:   "[app] [options]",
-		Long:    "Show recent deploy logs from the daemon journal, or the app container logs with --runtime.",
+		Long:    "Show recent deploy logs for an app (or all apps), the app container logs with --runtime, or the daemon journal with --daemon.",
 		Args:    []argSpec{{"[app]", "Limit logs to one app"}},
 		Flags: []flagSpec{
 			{"--follow", "Stream new log lines as they arrive"},

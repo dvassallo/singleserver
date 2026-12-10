@@ -652,8 +652,12 @@ singleserver storage disable &lt;app&gt; [--delete] [--no-deploy] [--non-interac
                 <td>Timestamped storage backups.</td>
             </tr>
             <tr>
+                <td>/etc/singleserver/logs/&lt;app&gt;.log</td>
+                <td>Per-app deploy logs written by both daemon and CLI deploys.</td>
+            </tr>
+            <tr>
                 <td>journalctl -u singleserver.service</td>
-                <td>Daemon and deploy logs, also reachable through <code>singleserver logs</code>.</td>
+                <td>Daemon and deploy logs, also reachable through <code>singleserver logs --daemon</code>.</td>
             </tr>
         </table>
     </section>

@@ -271,7 +271,7 @@ func cliStatus(w io.Writer) error {
 		journal, _ := recentSingleServerJournal()
 		views = make([]AppView, 0, len(config.Apps))
 		for _, app := range config.Apps {
-			depState, depDetail := lastDeployStatusFromJournal(app.Name, journal)
+			depState, depDetail := lastDeployStatusForApp(app.Name, journal)
 			views = append(views, AppView{
 				Name:   app.Name,
 				State:  appRuntimeWord(app, containers, containerErr),
@@ -334,7 +334,7 @@ func appSummaryStatus(app AppConfig, containers map[string]string, containerErr 
 		}
 		return "ok"
 	}
-	if status, _ := lastDeployStatusFromJournal(app.Name, journal); status == "failed" {
+	if status, _ := lastDeployStatusForApp(app.Name, journal); status == "failed" {
 		return "failed"
 	}
 	runtime := appRuntimeStatus(app, containers, containerErr)
@@ -550,6 +550,38 @@ func cliLogs(args []string, w io.Writer) error {
 			return err
 		}
 		logAppName = app.Name
+	}
+
+	if !*daemonLogs {
+		if *follow {
+			if logAppName != "" {
+				logPath := appDeployLogPath(logAppName)
+				if _, statErr := os.Stat(logPath); statErr == nil || externalTriggersEnabled() {
+					path, err := ensureAppDeployLogFile(logAppName)
+					if err != nil {
+						return err
+					}
+					return commandRunToWriterFunc(w, 0, "tail", "-n", "200", "-F", path)
+				}
+			}
+		} else {
+			var (
+				lines []string
+				ok    bool
+				err   error
+			)
+			if logAppName != "" {
+				lines, ok, err = readAppDeployLogLines(logAppName, defaultDeployLogLines)
+			} else {
+				lines, ok, err = readAllDeployLogLines(defaultDeployLogLines)
+			}
+			if err == nil && ok {
+				for _, line := range lines {
+					fmt.Fprintln(w, line)
+				}
+				return nil
+			}
+		}
 	}
 
 	journalArgs := []string{"-u", "singleserver.service", "-n", "200", "--no-pager", "-o", "short-iso"}
