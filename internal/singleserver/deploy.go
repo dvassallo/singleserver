@@ -114,6 +114,7 @@ func (m *DeployManager) run(req DeployRequest) (DeployTiming, error) {
 		_ = m.github.CreateCommitStatus(req.Repo, req.SHA, token, "success", fmt.Sprintf("Single Server deployed in %dms", timing.TotalMS))
 	}
 	m.logger.Printf("[deploy:%s] success total_ms=%d", req.RunID, timing.TotalMS)
+	m.pruneAfterDeploy(req.RunID, m.logger.Printf)
 	return timing, nil
 }
 
