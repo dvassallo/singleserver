@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -35,7 +36,7 @@ func cliUpgrade(args []string, w io.Writer) error {
 			return nil
 		}
 	}
-	install := "curl -fsSL https://singleserver.com/install.sh | SINGLESERVER_CHANNEL=" + channel + " sh"
+	install := upgradeInstallCommand(channel, upgradeShouldSkipTailscale())
 	if err := commandRunFunc(10*time.Minute, "bash", "-lc", install); err != nil {
 		return err
 	}
@@ -44,4 +45,28 @@ func cliUpgrade(args []string, w io.Writer) error {
 	}
 	writeCheck(w, "upgrade", "installer", "ok", channel)
 	return cliDoctor(nil, w)
+}
+
+func upgradeInstallCommand(channel string, skipTailscale bool) string {
+	envParts := []string{
+		"SINGLESERVER_CHANNEL=" + channel,
+		"SINGLESERVER_INSTALL_SKIP_FIRST_RUN=1",
+	}
+	if skipTailscale {
+		envParts = append(envParts, "SINGLESERVER_SKIP_TAILSCALE=1")
+	}
+	return "curl -fsSL https://singleserver.com/install.sh | " + strings.Join(envParts, " ") + " sh"
+}
+
+func upgradeShouldSkipTailscale() bool {
+	if truthyEnv("SINGLESERVER_SKIP_TAILSCALE") || serviceEnvTruthy("SINGLESERVER_SKIP_TAILSCALE") {
+		return true
+	}
+	if externalTriggersEnabled() {
+		return true
+	}
+	if _, err := commandOutputFunc(5*time.Second, "tailscale", "version"); err != nil {
+		return true
+	}
+	return false
 }

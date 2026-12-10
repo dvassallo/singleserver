@@ -311,20 +311,16 @@ var githubHookConfigFunc = func(github *GitHubClient) (*GitHubHookConfig, error)
 	return github.HookConfig()
 }
 
-func externalTriggersEnabled() bool {
-	if truthyEnv("SINGLESERVER_EXTERNAL_TRIGGERS") {
-		return true
-	}
+func serviceEnvTruthy(name string) bool {
 	env, err := loadServiceEnv()
 	if err != nil {
 		return false
 	}
-	switch strings.ToLower(strings.TrimSpace(env["SINGLESERVER_EXTERNAL_TRIGGERS"])) {
-	case "1", "true", "yes", "y", "on":
-		return true
-	default:
-		return false
-	}
+	return isTruthy(env[name])
+}
+
+func externalTriggersEnabled() bool {
+	return truthyEnv("SINGLESERVER_EXTERNAL_TRIGGERS") || serviceEnvTruthy("SINGLESERVER_EXTERNAL_TRIGGERS")
 }
 
 func doctorGitHubSetup(w io.Writer, github *GitHubClient, appCount int, expectedWebhookURL string) bool {
