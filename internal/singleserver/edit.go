@@ -161,11 +161,7 @@ func applyEditOptions(app AppConfig, opts editOptions) (AppConfig, error) {
 
 func inspectEditRepo(app AppConfig) (editPromptContext, error) {
 	github := NewGitHubClient(envDefault("SINGLESERVER_STATE_DIR", "/etc/singleserver"))
-	installationID, err := github.RepositoryInstallationID(app.Repo)
-	if err != nil {
-		return editPromptContext{}, err
-	}
-	token, err := github.DeployToken(installationID)
+	_, token, err := github.AuthForRepo(app.Repo)
 	if err != nil {
 		return editPromptContext{}, err
 	}

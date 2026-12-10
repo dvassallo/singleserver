@@ -21,8 +21,14 @@ type Output struct {
 	apps    []AppView
 	daemon  DaemonView
 	version VersionView
+	envApp  string
+	envVars []EnvVarView
+	envKeysOnly bool
+	domains []DomainView
+	backups []BackupView
 	started bool
 	helped  bool
+	failed  bool
 }
 
 type outKind int
@@ -32,6 +38,9 @@ const (
 	kindList
 	kindStatus
 	kindVersion
+	kindEnvList
+	kindDomainsList
+	kindBackupsList
 )
 
 type ReportCheck struct {
@@ -53,13 +62,41 @@ type HealthView struct {
 }
 
 type AppView struct {
-	Name   string      `json:"name"`
-	Repo   string      `json:"repo,omitempty"`
-	Branch string      `json:"branch,omitempty"`
-	Hosts  []string    `json:"hosts,omitempty"`
-	State  string      `json:"state"`
-	Deploy *DeployView `json:"deploy,omitempty"`
-	Health *HealthView `json:"health,omitempty"`
+	Name            string         `json:"name"`
+	Repo            string         `json:"repo,omitempty"`
+	Branch          string         `json:"branch,omitempty"`
+	Hosts           []string       `json:"hosts,omitempty"`
+	State           string         `json:"state"`
+	AppPort         int            `json:"app_port,omitempty"`
+	Healthcheck     string         `json:"healthcheck,omitempty"`
+	HealthcheckPath string         `json:"healthcheck_path,omitempty"`
+	Runtime         string         `json:"runtime,omitempty"`
+	InstallCommand  string         `json:"install,omitempty"`
+	BuildCommand    string         `json:"build,omitempty"`
+	StartCommand    string         `json:"start,omitempty"`
+	StaticDir       string         `json:"static_dir,omitempty"`
+	DeployTimeout   string         `json:"deploy_timeout,omitempty"`
+	Storage         *StorageConfig `json:"storage,omitempty"`
+	Deploy          *DeployView    `json:"deploy,omitempty"`
+	Health          *HealthView    `json:"health,omitempty"`
+}
+
+type EnvVarView struct {
+	Key   string `json:"key"`
+	Value string `json:"value,omitempty"`
+}
+
+type DomainView struct {
+	App  string `json:"app"`
+	Host string `json:"host"`
+}
+
+type BackupView struct {
+	App       string `json:"app"`
+	ID        string `json:"id"`
+	Path      string `json:"path"`
+	SizeBytes int64  `json:"size_bytes"`
+	CreatedAt string `json:"created_at"`
 }
 
 type DaemonView struct {
@@ -120,6 +157,24 @@ func (o *Output) statusReport(d DaemonView, a []AppView) {
 	o.apps = a
 }
 func (o *Output) versionInfo(v VersionView) { o.kind = kindVersion; o.version = v }
+func (o *Output) listEnv(app string, vars []EnvVarView, keysOnly bool) {
+	o.kind = kindEnvList
+	o.envApp = app
+	o.envVars = vars
+	o.envKeysOnly = keysOnly
+}
+func (o *Output) listDomainsReport(domains []DomainView) {
+	o.kind = kindDomainsList
+	o.domains = domains
+}
+func (o *Output) listBackupsReport(backups []BackupView) {
+	o.kind = kindBackupsList
+	o.backups = backups
+}
+
+func (o *Output) hasOutput() bool {
+	return o.kind != kindChecks || len(o.checks) > 0
+}
 
 func (o *Output) Flush() error {
 	// Help renders its own text directly through the raw writer, so there is
@@ -137,6 +192,12 @@ func (o *Output) Flush() error {
 		o.renderStatus()
 	case kindVersion:
 		o.renderVersion()
+	case kindEnvList:
+		o.renderEnvList()
+	case kindDomainsList:
+		o.renderDomainsList()
+	case kindBackupsList:
+		o.renderBackupsList()
 	default:
 		o.flushChecks()
 	}
@@ -152,8 +213,26 @@ func (o *Output) renderJSON() error {
 		payload = map[string]any{"daemon": o.daemon, "apps": appsForJSON(o.apps)}
 	case kindVersion:
 		payload = o.version
+	case kindEnvList:
+		vars := o.envVars
+		if vars == nil {
+			vars = []EnvVarView{}
+		}
+		payload = map[string]any{"app": o.envApp, "vars": vars}
+	case kindDomainsList:
+		domains := o.domains
+		if domains == nil {
+			domains = []DomainView{}
+		}
+		payload = map[string]any{"domains": domains}
+	case kindBackupsList:
+		backups := o.backups
+		if backups == nil {
+			backups = []BackupView{}
+		}
+		payload = map[string]any{"backups": backups}
 	default:
-		ok := true
+		ok := !o.failed
 		for _, c := range o.checks {
 			if c.Status == "failed" {
 				ok = false
@@ -292,6 +371,36 @@ func (o *Output) renderVersion() {
 	fmt.Fprintf(o.w, "singleserver %s\n", bold(o.version.Version))
 	fmt.Fprintf(o.w, "%s %s\n", dim("commit"), o.version.Commit)
 	fmt.Fprintf(o.w, "%s  %s\n", dim("built"), o.version.Built)
+}
+
+func (o *Output) renderEnvList() {
+	for _, v := range o.envVars {
+		if o.envKeysOnly {
+			fmt.Fprintln(o.w, v.Key)
+			continue
+		}
+		fmt.Fprintf(o.w, "%s=%s\n", v.Key, v.Value)
+	}
+}
+
+func (o *Output) renderDomainsList() {
+	for _, d := range o.domains {
+		host := d.Host
+		if host == "" {
+			host = "-"
+		}
+		fmt.Fprintf(o.w, "%s\t%s\n", d.App, host)
+	}
+}
+
+func (o *Output) renderBackupsList() {
+	if len(o.backups) == 0 {
+		fmt.Fprintln(o.w, "No backups found.")
+		return
+	}
+	for _, b := range o.backups {
+		fmt.Fprintf(o.w, "%s\t%s\t%d\t%s\n", b.App, b.ID, b.SizeBytes, b.CreatedAt)
+	}
 }
 
 func (o *Output) renderNoApps() {

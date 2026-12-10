@@ -11,19 +11,29 @@ ignore_checkout_path() {
   fi
 }
 
+git_auth() {
+  GIT_TERMINAL_PROMPT=0 git \
+    -c credential.helper= \
+    -c 'credential.https://github.com.helper=!f() { cat >/dev/null; if [ "$1" = get ]; then printf "username=x-access-token\npassword=%s\n" "$SINGLESERVER_GITHUB_TOKEN"; fi; }; f' \
+    "$@"
+}
+
 start_ms=$(now_ms)
 repo_dir="$SINGLESERVER_REPO_DIR"
 repo="$SINGLESERVER_REPO"
 sha="$SINGLESERVER_SHA"
 app_name="$SINGLESERVER_APP_NAME"
 env_file="$SINGLESERVER_ENV_FILE"
-remote_url="https://x-access-token:${SINGLESERVER_GITHUB_TOKEN}@github.com/${repo}.git"
+clean_remote_url="https://github.com/${repo}.git"
 generated_deploy_file=""
 generated_dockerfile_file=""
 generated_dockerignore_file=""
 dockerignore_backup_file=""
 
 cleanup() {
+  if [ -d "$repo_dir/.git" ]; then
+    git -C "$repo_dir" remote set-url origin "$clean_remote_url" 2>/dev/null || true
+  fi
   if [ -n "$generated_deploy_file" ]; then
     rm -f "$generated_deploy_file"
     rmdir config 2>/dev/null || true
@@ -43,15 +53,15 @@ trap cleanup EXIT
 mkdir -p "$(dirname "$repo_dir")"
 if [ ! -d "$repo_dir/.git" ]; then
   rm -rf "$repo_dir"
-  git clone --depth=1 "$remote_url" "$repo_dir"
+  git_auth clone --depth=1 "$clean_remote_url" "$repo_dir"
 fi
 
 cd "$repo_dir"
-git remote set-url origin "$remote_url"
-git fetch --depth=1 origin "$sha"
+git remote set-url origin "$clean_remote_url"
+git_auth fetch --depth=1 origin "$sha"
+unset SINGLESERVER_GITHUB_TOKEN
 git reset --hard "$sha"
 git clean -fdx
-git remote set-url origin "https://github.com/${repo}.git"
 ignore_checkout_path "/.docker/"
 
 git_done_ms=$(now_ms)

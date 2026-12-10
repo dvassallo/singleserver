@@ -431,10 +431,12 @@ singleserver domains verify [app]</pre>
                 <h4>Manage env vars</h4>
                 <div class="code-wrapper">
                     <pre class="code-block">singleserver env set &lt;app&gt; KEY=value [--non-interactive]
-singleserver env list &lt;app&gt;
+singleserver env set &lt;app&gt; [KEY] --stdin [--non-interactive]
+singleserver env set &lt;app&gt; KEY --from-env [--non-interactive]
+singleserver env list &lt;app&gt; [--keys-only]
 singleserver env unset &lt;app&gt; KEY [--non-interactive]</pre>
                 </div>
-                <p>App secrets and config live in a per-app env file on the server, never in the repo. Kamal injects them into the container on the next deploy, so <code>set</code> and <code>unset</code> print the deploy command to run when you are ready to apply.</p>
+                <p>App secrets and config live in a per-app env file on the server, never in the repo. Use <code>--stdin</code> (single key value or bulk <code>KEY=value</code> lines) or <code>--from-env</code> to avoid passing secrets on the command line. Kamal injects them into the container on the next deploy, so <code>set</code> and <code>unset</code> print the deploy command to run when you are ready to apply.</p>
             </div>
 
             <div class="command" id="cmd-storage">
@@ -650,8 +652,12 @@ singleserver storage disable &lt;app&gt; [--delete] [--no-deploy] [--non-interac
                 <td>Timestamped storage backups.</td>
             </tr>
             <tr>
+                <td>/etc/singleserver/logs/&lt;app&gt;.log</td>
+                <td>Per-app deploy logs written by both daemon and CLI deploys.</td>
+            </tr>
+            <tr>
                 <td>journalctl -u singleserver.service</td>
-                <td>Daemon and deploy logs, also reachable through <code>singleserver logs</code>.</td>
+                <td>Daemon and deploy logs, also reachable through <code>singleserver logs --daemon</code>.</td>
             </tr>
         </table>
     </section>

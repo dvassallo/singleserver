@@ -182,19 +182,24 @@ func listDomains(args []string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	out, owned := asOutput(w)
+	var rows []DomainView
 	for _, app := range config.Apps {
 		if len(args) == 1 && !appMatches(app, args[0]) {
 			continue
 		}
 		if len(app.Hosts) == 0 {
-			fmt.Fprintf(w, "%s\t-\n", app.Name)
+			if !out.json {
+				rows = append(rows, DomainView{App: app.Name, Host: ""})
+			}
 			continue
 		}
 		for _, host := range app.Hosts {
-			fmt.Fprintf(w, "%s\t%s\n", app.Name, host)
+			rows = append(rows, DomainView{App: app.Name, Host: host})
 		}
 	}
-	return nil
+	out.listDomainsReport(rows)
+	return flushIfOwned(out, owned)
 }
 
 func verifyDomains(args []string, w io.Writer) error {

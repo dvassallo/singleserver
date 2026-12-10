@@ -132,6 +132,29 @@ func (c *GitHubClient) LoadSecrets() (*GitHubAppSecrets, error) {
 	return &secrets, nil
 }
 
+func externalDeployToken() string {
+	return strings.TrimSpace(os.Getenv("SINGLESERVER_DEPLOY_TOKEN"))
+}
+
+func (c *GitHubClient) HasExternalToken() bool {
+	return externalDeployToken() != ""
+}
+
+func (c *GitHubClient) AuthForRepo(repo string) (int64, string, error) {
+	if token := externalDeployToken(); token != "" {
+		return 0, token, nil
+	}
+	installationID, err := c.RepositoryInstallationID(repo)
+	if err != nil {
+		return 0, "", err
+	}
+	token, err := c.DeployToken(installationID)
+	if err != nil {
+		return 0, "", err
+	}
+	return installationID, token, nil
+}
+
 func (c *GitHubClient) DeployToken(installationID int64) (string, error) {
 	if installationID == 0 {
 		return "", errors.New("missing installation id")

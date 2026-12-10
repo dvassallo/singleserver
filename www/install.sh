@@ -358,7 +358,9 @@ printf '\n%sSingle Server%s · installing on %s (%s)\n\n' "$C_BOLD" "$C_RESET" "
 run_step "System packages" install_os_packages
 run_step "Docker" step_docker
 run_step "Kamal" step_kamal
-run_step "Tailscale" step_tailscale
+if [ "${SINGLESERVER_SKIP_TAILSCALE:-}" != "1" ] && [ "${SINGLESERVER_SKIP_TAILSCALE:-}" != "true" ]; then
+  run_step "Tailscale" step_tailscale
+fi
 run_step "cloudflared" step_cloudflared
 
 start_step "Single Server"

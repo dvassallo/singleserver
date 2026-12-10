@@ -5,8 +5,86 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"sort"
+	"strings"
+	"time"
 )
+
+func cliBackups(args []string, w io.Writer) error {
+	_, args, err := commandModeFromArgs(args, noFlagValues)
+	if err != nil {
+		return err
+	}
+	if len(args) > 1 {
+		return errors.New("usage: singleserver backups [app]")
+	}
+	var appFilter string
+	if len(args) == 1 {
+		app, err := configuredApp(args[0])
+		if err != nil {
+			return err
+		}
+		appFilter = app.Name
+	}
+
+	root := backupRoot()
+	var appNames []string
+	if appFilter != "" {
+		appNames = []string{appFilter}
+	} else {
+		entries, err := os.ReadDir(root)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				appNames = append(appNames, e.Name())
+			}
+		}
+		sort.Strings(appNames)
+	}
+
+	var backups []BackupView
+	for _, appName := range appNames {
+		dir := filepath.Join(root, appName)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return err
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".tar.gz") {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			id := strings.TrimSuffix(e.Name(), ".tar.gz")
+			backups = append(backups, BackupView{
+				App:       appName,
+				ID:        id,
+				Path:      filepath.Join(dir, e.Name()),
+				SizeBytes: info.Size(),
+				CreatedAt: info.ModTime().UTC().Format(time.RFC3339),
+			})
+		}
+	}
+	sort.Slice(backups, func(i, j int) bool {
+		if backups[i].CreatedAt != backups[j].CreatedAt {
+			return backups[i].CreatedAt > backups[j].CreatedAt
+		}
+		return backups[i].ID > backups[j].ID
+	})
+
+	out, owned := asOutput(w)
+	out.listBackupsReport(backups)
+	return flushIfOwned(out, owned)
+}
 
 func cliBackup(args []string, w io.Writer) error {
 	mode, args, err := commandModeFromArgs(args, noFlagValues)

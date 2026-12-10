@@ -119,14 +119,12 @@ func cliAdd(args []string, w io.Writer, logger *log.Logger) error {
 	}
 
 	github := NewGitHubClient(envDefault("SINGLESERVER_STATE_DIR", "/etc/singleserver"))
-	if err := ensureGitHubSetupReady(github); err != nil {
-		return err
+	if !github.HasExternalToken() {
+		if err := ensureGitHubSetupReady(github); err != nil {
+			return err
+		}
 	}
-	installationID, err := github.RepositoryInstallationID(opts.repo)
-	if err != nil {
-		return err
-	}
-	token, err := github.DeployToken(installationID)
+	installationID, token, err := github.AuthForRepo(opts.repo)
 	if err != nil {
 		return err
 	}
@@ -188,7 +186,11 @@ func cliAdd(args []string, w io.Writer, logger *log.Logger) error {
 		return err
 	}
 
-	writeCheck(w, app.Name, "github_installation", "ok", fmt.Sprintf("id=%d", installationID))
+	if installationID > 0 {
+		writeCheck(w, app.Name, "github_installation", "ok", fmt.Sprintf("id=%d", installationID))
+	} else {
+		writeCheck(w, app.Name, "github_auth", "ok", "token")
+	}
 	writeCheck(w, app.Name, "default_branch", "ok", defaultBranch)
 	writeCheck(w, app.Name, "dockerfile", "ok", dockerfileSource)
 	writeCheck(w, app.Name, "deploy_config", "ok", "generated from conventions")

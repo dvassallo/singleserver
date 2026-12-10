@@ -22,13 +22,17 @@ func currentCLIMode() cliMode {
 	return mode
 }
 
-func truthyEnv(name string) bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+func isTruthy(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "1", "true", "yes", "y", "on":
 		return true
 	default:
 		return false
 	}
+}
+
+func truthyEnv(name string) bool {
+	return isTruthy(os.Getenv(name))
 }
 
 func parseRootCLIMode(args []string) (cliMode, []string, error) {

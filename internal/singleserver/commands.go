@@ -216,7 +216,7 @@ var cliCommands = []*command{
 		Group:   "Monitoring",
 		Summary: "Show recent deploy or runtime logs",
 		Usage:   "[app] [options]",
-		Long:    "Show recent deploy logs from the daemon journal, or the app container logs with --runtime.",
+		Long:    "Show recent deploy logs for an app (or all apps), the app container logs with --runtime, or the daemon journal with --daemon.",
 		Args:    []argSpec{{"[app]", "Limit logs to one app"}},
 		Flags: []flagSpec{
 			{"--follow", "Stream new log lines as they arrive"},
@@ -297,14 +297,19 @@ var cliCommands = []*command{
 			{
 				Name:    "set",
 				Summary: "Set an environment variable",
-				Usage:   "<app> KEY=value",
-				Args:    []argSpec{{"<app>", "App to update"}, {"KEY=value", "Variable name and value"}},
+				Usage:   "<app> <KEY=value | KEY --stdin | KEY --from-env | --stdin>",
+				Args:    []argSpec{{"<app>", "App to update"}, {"KEY=value", "Variable name and value (or KEY with --stdin / --from-env)"}},
+				Flags: []flagSpec{
+					{"--stdin", "Read value for KEY from stdin, or KEY=value lines when KEY is omitted"},
+					{"--from-env", "Read value for KEY from the matching environment variable"},
+				},
 			},
 			{
 				Name:    "list",
 				Summary: "List environment variables",
-				Usage:   "<app>",
+				Usage:   "<app> [--keys-only]",
 				Args:    []argSpec{{"<app>", "App to read"}},
+				Flags:   []flagSpec{{"--keys-only", "List variable names without values"}},
 			},
 			{
 				Name:    "unset",
@@ -360,6 +365,17 @@ var cliCommands = []*command{
 		Args:    []argSpec{{"<app>", "App whose storage to snapshot"}},
 		Run: func(args []string, w io.Writer, logger *log.Logger) error {
 			return cliBackup(args, w)
+		},
+	},
+	{
+		Name:    "backups",
+		Group:   "Resources",
+		Summary: "List app storage backups",
+		Usage:   "[app]",
+		Long:    "List available storage backup archives under the backups directory, newest first.",
+		Args:    []argSpec{{"[app]", "Limit listing to one app"}},
+		Run: func(args []string, w io.Writer, logger *log.Logger) error {
+			return cliBackups(args, w)
 		},
 	},
 	{

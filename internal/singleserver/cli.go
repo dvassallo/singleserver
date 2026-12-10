@@ -31,15 +31,24 @@ func RunCLI(args []string, logger *log.Logger) error {
 	if jsonOut {
 		useColor = false
 		out = newJSONOutput(os.Stdout)
-		// JSON output implies machine use; never block on a prompt.
+		// JSON output implies machine use; never block on a prompt, and route
+		// operational logs to stderr so stdout stays strictly valid JSON.
 		args = append([]string{"--non-interactive"}, args...)
+		if logger != nil && logger.Writer() == os.Stdout {
+			logger = log.New(os.Stderr, logger.Prefix(), logger.Flags())
+		}
 	} else {
 		out = newTextOutput(os.Stdout)
 	}
 
 	runErr := runCLI(args, logger, out)
-	if flushErr := out.Flush(); runErr == nil && flushErr != nil {
-		runErr = flushErr
+	if runErr != nil {
+		out.failed = true
+	}
+	if runErr == nil || out.hasOutput() {
+		if flushErr := out.Flush(); runErr == nil && flushErr != nil {
+			runErr = flushErr
+		}
 	}
 	return runErr
 }
@@ -205,11 +214,21 @@ func cliList(w io.Writer) error {
 	views := make([]AppView, 0, len(config.Apps))
 	for _, app := range config.Apps {
 		views = append(views, AppView{
-			Name:   app.Name,
-			Repo:   app.Repo,
-			Branch: app.Branch,
-			Hosts:  app.Hosts,
-			State:  listStateWord(appSummaryStatus(app, containers, containerErr, journal)),
+			Name:            app.Name,
+			Repo:            app.Repo,
+			Branch:          app.Branch,
+			Hosts:           app.Hosts,
+			State:           listStateWord(appSummaryStatus(app, containers, containerErr, journal)),
+			AppPort:         app.AppPort,
+			Healthcheck:     app.Healthcheck,
+			HealthcheckPath: app.HealthcheckPath,
+			Runtime:         app.Runtime,
+			InstallCommand:  app.InstallCommand,
+			BuildCommand:    app.BuildCommand,
+			StartCommand:    app.StartCommand,
+			StaticDir:       app.StaticDir,
+			DeployTimeout:   app.DeployTimeout,
+			Storage:         app.Storage,
 		})
 	}
 	out.listApps(views)
@@ -252,7 +271,7 @@ func cliStatus(w io.Writer) error {
 		journal, _ := recentSingleServerJournal()
 		views = make([]AppView, 0, len(config.Apps))
 		for _, app := range config.Apps {
-			depState, depDetail := lastDeployStatusFromJournal(app.Name, journal)
+			depState, depDetail := lastDeployStatusForApp(app.Name, journal)
 			views = append(views, AppView{
 				Name:   app.Name,
 				State:  appRuntimeWord(app, containers, containerErr),
@@ -315,7 +334,7 @@ func appSummaryStatus(app AppConfig, containers map[string]string, containerErr 
 		}
 		return "ok"
 	}
-	if status, _ := lastDeployStatusFromJournal(app.Name, journal); status == "failed" {
+	if status, _ := lastDeployStatusForApp(app.Name, journal); status == "failed" {
 		return "failed"
 	}
 	runtime := appRuntimeStatus(app, containers, containerErr)
@@ -397,11 +416,7 @@ func cliDeploy(args []string, w io.Writer, logger *log.Logger) error {
 	repo := app.Repo
 
 	github := NewGitHubClient(envDefault("SINGLESERVER_STATE_DIR", "/etc/singleserver"))
-	installationID, err := github.RepositoryInstallationID(repo)
-	if err != nil {
-		return err
-	}
-	token, err := github.DeployToken(installationID)
+	installationID, token, err := github.AuthForRepo(repo)
 	if err != nil {
 		return err
 	}
@@ -415,9 +430,12 @@ func cliDeploy(args []string, w io.Writer, logger *log.Logger) error {
 		}
 		ref = defaultBranch
 	}
-	sha, err := github.CommitSHA(repo, ref, token)
-	if err != nil {
-		return err
+	sha := strings.TrimSpace(os.Getenv("SINGLESERVER_COMMIT_SHA"))
+	if sha == "" {
+		sha, err = github.CommitSHA(repo, ref, token)
+		if err != nil {
+			return err
+		}
 	}
 
 	manager := NewDeployManager(logger, github)
@@ -427,6 +445,7 @@ func cliDeploy(args []string, w io.Writer, logger *log.Logger) error {
 		Branch:         ref,
 		SHA:            sha,
 		InstallationID: installationID,
+		Token:          token,
 		RunID:          fmt.Sprintf("%s-manual-%d", app.Name, time.Now().UnixMilli()),
 	})
 	if err != nil {
@@ -531,6 +550,38 @@ func cliLogs(args []string, w io.Writer) error {
 			return err
 		}
 		logAppName = app.Name
+	}
+
+	if !*daemonLogs {
+		if *follow {
+			if logAppName != "" {
+				logPath := appDeployLogPath(logAppName)
+				if _, statErr := os.Stat(logPath); statErr == nil || externalTriggersEnabled() {
+					path, err := ensureAppDeployLogFile(logAppName)
+					if err != nil {
+						return err
+					}
+					return commandRunToWriterFunc(w, 0, "tail", "-n", "200", "-F", path)
+				}
+			}
+		} else {
+			var (
+				lines []string
+				ok    bool
+				err   error
+			)
+			if logAppName != "" {
+				lines, ok, err = readAppDeployLogLines(logAppName, defaultDeployLogLines)
+			} else {
+				lines, ok, err = readAllDeployLogLines(defaultDeployLogLines)
+			}
+			if err == nil && ok {
+				for _, line := range lines {
+					fmt.Fprintln(w, line)
+				}
+				return nil
+			}
+		}
 	}
 
 	journalArgs := []string{"-u", "singleserver.service", "-n", "200", "--no-pager", "-o", "short-iso"}
