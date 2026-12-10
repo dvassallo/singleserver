@@ -200,3 +200,30 @@ func TestExtractOutputFlag(t *testing.T) {
 		t.Fatal("expected error for unknown --output value")
 	}
 }
+
+func TestOutputChecksJSONMarksFailedOnRunError(t *testing.T) {
+	var buf bytes.Buffer
+	o := newJSONOutput(&buf)
+	if o.hasOutput() {
+		t.Fatal("expected empty output to report hasOutput() == false")
+	}
+	writeCheck(o, "app", "step", "ok", "done")
+	if !o.hasOutput() {
+		t.Fatal("expected recorded check to report hasOutput() == true")
+	}
+	o.failed = true
+	if err := o.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	var payload struct {
+		OK     bool          `json:"ok"`
+		Checks []ReportCheck `json:"checks"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &payload); err != nil {
+		t.Fatalf("invalid json: %v\n%s", err, buf.String())
+	}
+	if payload.OK {
+		t.Fatal("expected ok=false when output is marked failed")
+	}
+}

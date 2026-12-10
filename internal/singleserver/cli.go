@@ -42,8 +42,13 @@ func RunCLI(args []string, logger *log.Logger) error {
 	}
 
 	runErr := runCLI(args, logger, out)
-	if flushErr := out.Flush(); runErr == nil && flushErr != nil {
-		runErr = flushErr
+	if runErr != nil {
+		out.failed = true
+	}
+	if runErr == nil || out.hasOutput() {
+		if flushErr := out.Flush(); runErr == nil && flushErr != nil {
+			runErr = flushErr
+		}
 	}
 	return runErr
 }

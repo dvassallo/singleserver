@@ -28,6 +28,7 @@ type Output struct {
 	backups []BackupView
 	started bool
 	helped  bool
+	failed  bool
 }
 
 type outKind int
@@ -171,6 +172,10 @@ func (o *Output) listBackupsReport(backups []BackupView) {
 	o.backups = backups
 }
 
+func (o *Output) hasOutput() bool {
+	return o.kind != kindChecks || len(o.checks) > 0
+}
+
 func (o *Output) Flush() error {
 	// Help renders its own text directly through the raw writer, so there is
 	// nothing structured to flush (and no empty JSON object to emit).
@@ -227,7 +232,7 @@ func (o *Output) renderJSON() error {
 		}
 		payload = map[string]any{"backups": backups}
 	default:
-		ok := true
+		ok := !o.failed
 		for _, c := range o.checks {
 			if c.Status == "failed" {
 				ok = false
