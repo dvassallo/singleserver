@@ -52,7 +52,7 @@ func generatedStaticDockerfile(app AppConfig, stageName, builderImage, installCo
 		fmt.Fprintf(&b, "RUN %s\n", buildCommand)
 	}
 	b.WriteString("RUN rm -rf .git .kamal .singleserver .singleserver-generated\n\n")
-	b.WriteString("FROM nginx:1.27-alpine\n")
+	b.WriteString("FROM nginx:1.30-alpine\n")
 	fmt.Fprintf(&b, "RUN printf '%%b' %s > /etc/nginx/conf.d/default.conf\n", shellPrintfBQuote(nginxConfig))
 	fmt.Fprintf(&b, "COPY --from=%s %s /usr/share/nginx/html/\n", stageName, dockerStaticSource(app.StaticDir))
 	b.WriteString("EXPOSE 80\n")
@@ -98,7 +98,7 @@ func runtimeBuilderImage(runtime string) string {
 	case "bun":
 		return "oven/bun:1-alpine"
 	default:
-		return "node:20-alpine"
+		return "node:24-alpine"
 	}
 }
 

@@ -40,7 +40,7 @@ Every push to the configured branch deploys from then on. The [docs](https://sin
 
 ## Build and test
 
-The module targets Go 1.26 and has no service dependencies for development:
+The module targets Go 1.27 and has no service dependencies for development:
 
 ```sh
 go build ./...

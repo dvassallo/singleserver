@@ -1,4 +1,4 @@
-FROM golang:1.26-alpine AS build
+FROM golang:1.27-alpine AS build
 
 RUN apk add --no-cache git
 
@@ -24,7 +24,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -ldflags "$ldflags" -o /out/www/bin/singleserver-linux-amd64 ./cmd/singleserverd; \
     CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -buildvcs=false -ldflags "$ldflags" -o /out/www/bin/singleserver-linux-arm64 ./cmd/singleserverd
 
-FROM nginx:1.27-alpine
+FROM nginx:1.30-alpine
 
 COPY docker/singleserver-site.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /out/www /usr/share/nginx/html

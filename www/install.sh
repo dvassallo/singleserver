@@ -309,7 +309,7 @@ WantedBy=multi-user.target
 UNIT_EOF
 
   if ! docker ps -a --format '{{.Names}}' | grep -qx singleserver-registry; then
-    docker run -d --restart=always --name singleserver-registry -p 127.0.0.1:5555:5000 registry:2
+    docker run -d --restart=always --name singleserver-registry -p 127.0.0.1:5555:5000 registry:3
   elif ! docker ps --format '{{.Names}}' | grep -qx singleserver-registry; then
     docker start singleserver-registry
   fi

@@ -582,7 +582,7 @@ singleserver storage disable &lt;app&gt; [--delete] [--no-deploy] [--non-interac
                 </div>
             </div>
         </div>
-        <p>Static output gets an nginx image with sensible behavior: an <code>/up</code> endpoint that answers the healthcheck, single-page-app fallback to <code>index.html</code>, and dotfiles blocked. Generated processes run on <code>node:20-alpine</code> or <code>oven/bun:1-alpine</code>, with <code>PORT</code> set to your app port and, for Node, <code>NODE_ENV=production</code>.</p>
+        <p>Static output gets an nginx image with sensible behavior: an <code>/up</code> endpoint that answers the healthcheck, single-page-app fallback to <code>index.html</code>, and dotfiles blocked. Generated processes run on <code>node:24-alpine</code> or <code>oven/bun:1-alpine</code>, with <code>PORT</code> set to your app port and, for Node, <code>NODE_ENV=production</code>.</p>
 
         <h3 id="kamal-defaults">Generated Kamal defaults</h3>
         <p>Repos don't need a Kamal config. If a repo tracks <code>config/deploy.yml</code>, that file wins. Otherwise Single Server writes one for the deploy and removes it after Kamal exits. <code>inspect</code> shows you exactly what it generates, and these are the defaults inside it.</p>

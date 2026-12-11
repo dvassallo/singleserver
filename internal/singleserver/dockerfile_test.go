@@ -26,7 +26,7 @@ func TestGeneratedStaticDockerfile(t *testing.T) {
 	}
 	for _, want := range []string{
 		"FROM alpine:3.20 AS source",
-		"FROM nginx:1.27-alpine",
+		"FROM nginx:1.30-alpine",
 		"COPY --from=source /app/dist/ /usr/share/nginx/html/",
 		"EXPOSE 80",
 	} {
@@ -56,7 +56,7 @@ func TestGeneratedNodeDynamicDockerfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"FROM node:20-alpine",
+		"FROM node:24-alpine",
 		"RUN npm ci",
 		"RUN npm run build",
 		"ENV PORT=3000",
@@ -87,7 +87,7 @@ func TestGeneratedBunStaticBuildDockerfile(t *testing.T) {
 		"FROM oven/bun:1-alpine AS build",
 		"RUN bun install --frozen-lockfile",
 		"RUN bun run build",
-		"FROM nginx:1.27-alpine",
+		"FROM nginx:1.30-alpine",
 		"COPY --from=build /app/public/ /usr/share/nginx/html/",
 	} {
 		if !strings.Contains(files.Dockerfile, want) {
