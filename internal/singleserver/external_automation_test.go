@@ -154,6 +154,45 @@ func TestDomainsListJSON(t *testing.T) {
 	}
 }
 
+func TestDomainsListJSONQualifiesPrivateHosts(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "apps.yml")
+	t.Setenv("SINGLESERVER_CONFIG", configPath)
+	t.Setenv("SINGLESERVER_STATE_DIR", dir)
+	if err := writeTailscaleState(&TailscaleState{Hostname: "box.corp.ts.net"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte(`apps:
+  - repo: acme/api
+    hosts:
+      - api.example.com
+  - repo: acme/internal
+    tunnel: private
+    hosts:
+      - internal
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	out := newJSONOutput(&buf)
+	if err := cliDomains([]string{"list"}, out, log.New(io.Discard, "", 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Domains []DomainView `json:"domains"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &payload); err != nil {
+		t.Fatalf("invalid json: %v\n%s", err, buf.String())
+	}
+	if len(payload.Domains) != 2 || payload.Domains[0].Host != "api.example.com" || payload.Domains[1].Host != "internal.corp.ts.net" {
+		t.Fatalf("unexpected domains json: %+v", payload)
+	}
+}
+
 func TestBackupsListJSONAndText(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "apps.yml")

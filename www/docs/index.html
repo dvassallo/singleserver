@@ -255,7 +255,7 @@ curl -fsSL <span class="accent">https://singleserver.com/install.sh</span> | SIN
             <div class="command" id="cmd-connect">
                 <h4>Connect Tailscale, Cloudflare, or GitHub</h4>
                 <div class="code-wrapper">
-                    <pre class="code-block">singleserver connect tailscale [--auth-key &lt;key&gt;] [--hostname &lt;name&gt;] [--oauth-client-id &lt;id&gt; --oauth-client-secret &lt;secret&gt;]
+                    <pre class="code-block">singleserver connect tailscale [--auth-key &lt;key&gt;] [--hostname &lt;name&gt;] [--oauth-client-id &lt;id&gt; --oauth-client-secret-stdin]
 singleserver connect cloudflare [--account &lt;id&gt;] [--tunnel &lt;name&gt;]
 singleserver connect github</pre>
                 </div>
@@ -263,7 +263,7 @@ singleserver connect github</pre>
                 <p><code>connect tailscale</code> brings up Tailscale, enables Tailscale SSH, and starts Tailscale Funnel for the daemon's local port. The resulting <code>https://&lt;host&gt;.&lt;tailnet&gt;.ts.net</code> URL becomes the public address GitHub uses for the setup page and webhooks.</p>
                 <ul class="option-list">
                     <li><code>--auth-key &lt;key&gt;</code><span>Use a Tailscale auth key instead of browser login. For unattended installs, make it a tagged key so the node never expires (see below).</span></li>
-                    <li><code>--oauth-client-id, --oauth-client-secret</code><span>Store the tailnet OAuth client used to manage <a href="#private-tunnels">private app services</a>. Validated against the API before storing.</span></li>
+                    <li><code>--oauth-client-id, --oauth-client-secret-stdin</code><span>Store the tailnet OAuth client used to manage <a href="#private-tunnels">private app services</a> without passing the secret on the command line (or set <code>TAILSCALE_OAUTH_CLIENT_ID</code> and <code>TAILSCALE_OAUTH_CLIENT_SECRET</code>). Validated against the API before storing.</span></li>
                     <li><code>--hostname &lt;name&gt;</code><span>Set the Tailscale machine name. Defaults to the server hostname.</span></li>
                     <li><code>--non-interactive</code><span>Never prompt. Missing provider input is reported as pending or failed.</span></li>
                 </ul>
@@ -598,7 +598,7 @@ singleserver storage disable &lt;app&gt; [--delete] [--no-deploy] [--non-interac
         <ul class="settings-list">
             <li><strong>Policy entries</strong><span class="default">Access controls &rarr; JSON editor</span> Add two top-level entries to the tailnet policy file: <code>"tagOwners": {"tag:singleserver": ["autogroup:admin"]}</code>, and <code>"autoApprovers": {"services": {"tag:singleserver": ["tag:singleserver"]}}</code> &mdash; services carrying the tag may be hosted, auto-approved, by machines carrying it. (Also check MagicDNS and HTTPS certificates are on, under DNS &mdash; they usually already are.)</li>
             <li><strong>Tag this server</strong><span class="default">Machines &rarr; &hellip; &rarr; Edit ACL tags</span> Add <code>tag:singleserver</code> to this server's machine. Only tagged machines can host Tailscale Services, and the tag is what the auto-approval keys on. Other tags on the machine are fine.</li>
-            <li><strong>An OAuth client</strong><span class="default">Settings &rarr; Trust credentials</span> Generate an OAuth client with the <em>Services</em> write scope, tagged <code>tag:singleserver</code>. Store it with <code>singleserver connect tailscale --oauth-client-id &lt;id&gt; --oauth-client-secret &lt;secret&gt;</code>. Unlike auth keys, OAuth clients never expire &mdash; this is set up once and forgotten.</li>
+            <li><strong>An OAuth client</strong><span class="default">Settings &rarr; Trust credentials</span> Generate an OAuth client with the <em>Services</em> write scope, tagged <code>tag:singleserver</code>. Store it with <code>TAILSCALE_OAUTH_CLIENT_ID=&lt;id&gt; TAILSCALE_OAUTH_CLIENT_SECRET=&lt;secret&gt; singleserver connect tailscale</code> (or <code>--oauth-client-id &lt;id&gt; --oauth-client-secret-stdin</code>) so the secret stays off the command line. Unlike auth keys, OAuth clients never expire &mdash; this is set up once and forgotten.</li>
         </ul>
         <p>If an app comes up unreachable, the usual cause is host approval: check the admin console's Services page, or add the <code>autoApprovers</code> entry above.</p>
     </section>

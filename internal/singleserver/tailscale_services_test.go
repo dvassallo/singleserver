@@ -575,3 +575,266 @@ func TestSyncTailscaleAppDomainRollbackBehaviorOnServeFailure(t *testing.T) {
 		}
 	})
 }
+
+func TestPrivateAppsFailFastWithoutTailscale(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SINGLESERVER_STATE_DIR", dir)
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "cid")
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "csec")
+
+	origOut := commandOutputFunc
+	origInteractive := addPromptInteractiveFunc
+	origEnsure := ensureVIPServiceFunc
+	t.Cleanup(func() {
+		commandOutputFunc = origOut
+		addPromptInteractiveFunc = origInteractive
+		ensureVIPServiceFunc = origEnsure
+	})
+	addPromptInteractiveFunc = func() bool { return true }
+	ensureVIPServiceFunc = func(token, name, comment string) (bool, error) {
+		t.Fatal("must not call Tailscale API when tailscale is not installed or running")
+		return false, nil
+	}
+
+	t.Run("tailscale not installed (SINGLESERVER_SKIP_TAILSCALE)", func(t *testing.T) {
+		commandOutputFunc = func(timeout time.Duration, name string, args ...string) (string, error) {
+			return "", os.ErrNotExist
+		}
+		var out bytes.Buffer
+		err := ensureTailscaleServicesReady(&out)
+		if err == nil || !strings.Contains(err.Error(), "SINGLESERVER_SKIP_TAILSCALE") {
+			t.Fatalf("expected missing Tailscale error, got: %v", err)
+		}
+		if out.Len() != 0 {
+			t.Fatalf("should not prompt when Tailscale is missing, got:\n%s", out.String())
+		}
+
+		app := AppConfig{Name: "scoreboard", Tunnel: TunnelPrivate, Hosts: []string{"scores.corp.ts.net"}}
+		err = syncTailscaleAppDomain(app, "scores.corp.ts.net", true, &out)
+		if err == nil || !strings.Contains(err.Error(), "not installed") {
+			t.Fatalf("expected sync to fail before API when Tailscale is missing, got: %v", err)
+		}
+	})
+
+	t.Run("tailscale installed but stopped", func(t *testing.T) {
+		commandOutputFunc = func(timeout time.Duration, name string, args ...string) (string, error) {
+			if strings.Join(args, " ") == "version" {
+				return "1.84.0", nil
+			}
+			return `{"BackendState":"Stopped"}`, nil
+		}
+		err := ensureTailscaleServicesReady(&bytes.Buffer{})
+		if err == nil || !strings.Contains(err.Error(), "connected") {
+			t.Fatalf("expected not-connected error, got: %v", err)
+		}
+	})
+}
+
+func TestTailscaleConnectSkipsFunnelInExternalTriggersMode(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SINGLESERVER_STATE_DIR", dir)
+	t.Setenv("SINGLESERVER_CONFIG", filepath.Join(dir, "apps.yml"))
+	t.Setenv("SINGLESERVER_EXTERNAL_TRIGGERS", "1")
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "cid")
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "csec")
+	setBaseDirsForTest(t, dir)
+
+	withFakeTailscaleAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "tok"})
+	})
+
+	origOut := commandOutputFunc
+	origRun := commandRunFunc
+	origRunW := commandRunToWriterFunc
+	origInteractive := addPromptInteractiveFunc
+	t.Cleanup(func() {
+		commandOutputFunc = origOut
+		commandRunFunc = origRun
+		commandRunToWriterFunc = origRunW
+		addPromptInteractiveFunc = origInteractive
+	})
+	addPromptInteractiveFunc = func() bool { return false }
+	commandOutputFunc = func(timeout time.Duration, name string, args ...string) (string, error) {
+		switch strings.Join(args, " ") {
+		case "version":
+			return "1.84.0", nil
+		case "status --json":
+			return `{"BackendState":"Running","Self":{"DNSName":"box.corp.ts.net.","HostName":"box","Tags":["tag:singleserver"]}}`, nil
+		default:
+			return "", fmt.Errorf("unexpected: %s %v", name, args)
+		}
+	}
+	commandRunFunc = func(timeout time.Duration, name string, args ...string) error { return nil }
+	commandRunToWriterFunc = func(w io.Writer, timeout time.Duration, name string, args ...string) error {
+		t.Fatalf("funnel must not run in external triggers mode: %s %v", name, args)
+		return nil
+	}
+
+	var out bytes.Buffer
+	if err := cliTailscaleConnect(nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "tailscale\tfunnel\tskipped\t-\texternal triggers enabled") {
+		t.Fatalf("expected funnel skipped output, got:\n%s", out.String())
+	}
+	state, err := loadTailscaleState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Hostname != "box.corp.ts.net" || state.OAuthClientID != "cid" || state.OAuthClientSecret != "csec" || state.FunnelURL != "" {
+		t.Fatalf("unexpected tailscale state: %+v", state)
+	}
+}
+
+func TestDoctorTailscaleWithPrivateAppsAndExternalTriggers(t *testing.T) {
+	t.Run("external triggers with private apps requires running tagged tailscale and working oauth", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("SINGLESERVER_STATE_DIR", dir)
+		t.Setenv("SINGLESERVER_EXTERNAL_TRIGGERS", "1")
+		t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "")
+		t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "")
+
+		origOut := commandOutputFunc
+		t.Cleanup(func() { commandOutputFunc = origOut })
+
+		// Missing Tailscale fails when private apps exist.
+		commandOutputFunc = func(timeout time.Duration, name string, args ...string) (string, error) {
+			return "", os.ErrNotExist
+		}
+		var out bytes.Buffer
+		if doctorTailscale(&out, 1, true) {
+			t.Fatalf("expected doctorTailscale to fail without Tailscale when private apps exist:\n%s", out.String())
+		}
+
+		// Running but untagged and missing OAuth fails.
+		commandOutputFunc = func(timeout time.Duration, name string, args ...string) (string, error) {
+			if strings.Join(args, " ") == "version" {
+				return "1.84.0", nil
+			}
+			return `{"BackendState":"Running","Self":{"DNSName":"box.corp.ts.net.","HostName":"box"}}`, nil
+		}
+		out.Reset()
+		if doctorTailscale(&out, 1, true) {
+			t.Fatalf("expected doctorTailscale to fail when untagged/missing OAuth:\n%s", out.String())
+		}
+		if !strings.Contains(out.String(), "tailscale\ttags\tfailed") || !strings.Contains(out.String(), "tailscale\toauth\tfailed") {
+			t.Fatalf("expected tags and oauth failure checks:\n%s", out.String())
+		}
+
+		// Running, tagged, working OAuth passes and skips Funnel.
+		if err := writeTailscaleState(&TailscaleState{
+			Hostname:          "box.corp.ts.net",
+			OAuthClientID:     "cid",
+			OAuthClientSecret: "csec",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		withFakeTailscaleAPI(t, func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "tok"})
+		})
+		commandOutputFunc = func(timeout time.Duration, name string, args ...string) (string, error) {
+			if strings.Join(args, " ") == "version" {
+				return "1.84.0", nil
+			}
+			return `{"BackendState":"Running","Self":{"DNSName":"box.corp.ts.net.","HostName":"box","Tags":["tag:singleserver"]}}`, nil
+		}
+		out.Reset()
+		if !doctorTailscale(&out, 1, true) {
+			t.Fatalf("expected doctorTailscale to pass in external triggers mode with healthy private app setup:\n%s", out.String())
+		}
+		for _, want := range []string{"tailscale\toauth\tok", "tailscale\tfunnel\tskipped"} {
+			if !strings.Contains(out.String(), want) {
+				t.Fatalf("expected %q in output:\n%s", want, out.String())
+			}
+		}
+	})
+
+	t.Run("normal mode fails doctor when oauth fails for private apps", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("SINGLESERVER_STATE_DIR", dir)
+		t.Setenv("SINGLESERVER_EXTERNAL_TRIGGERS", "")
+		t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "cid")
+		t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "bad")
+		if err := writeTailscaleState(&TailscaleState{
+			Hostname:  "box.corp.ts.net",
+			FunnelURL: "https://box.corp.ts.net",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		withFakeTailscaleAPI(t, func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "invalid_client", http.StatusUnauthorized)
+		})
+
+		origOut := commandOutputFunc
+		origRun := commandRunFunc
+		t.Cleanup(func() {
+			commandOutputFunc = origOut
+			commandRunFunc = origRun
+		})
+		commandOutputFunc = func(timeout time.Duration, name string, args ...string) (string, error) {
+			if strings.Join(args, " ") == "version" {
+				return "1.84.0", nil
+			}
+			return `{"BackendState":"Running","Self":{"DNSName":"box.corp.ts.net.","HostName":"box","Tags":["tag:singleserver"]}}`, nil
+		}
+		commandRunFunc = func(timeout time.Duration, name string, args ...string) error { return nil }
+
+		var out bytes.Buffer
+		if doctorTailscale(&out, 1, true) {
+			t.Fatalf("expected doctorTailscale to return false when OAuth fails:\n%s", out.String())
+		}
+		if !strings.Contains(out.String(), "tailscale\toauth\tfailed") {
+			t.Fatalf("expected oauth failure check:\n%s", out.String())
+		}
+	})
+}
+
+func TestDoctorCloudflareIgnoresPrivateAppsWhileCheckingPublicApps(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "cloudflared.yml")
+	credentialsPath := filepath.Join(dir, "cloudflared.json")
+	t.Setenv("SINGLESERVER_STATE_DIR", dir)
+	if err := os.WriteFile(filepath.Join(dir, "cloudflare.json"), []byte(`{
+  "api_token": "token",
+  "account_id": "account",
+  "tunnel_id": "tunnel",
+  "credentials_file": "`+credentialsPath+`",
+  "config_file": "`+configPath+`"
+}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(credentialsPath, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte(`ingress:
+  - hostname: app.example.com
+    service: http://127.0.0.1:80
+  - service: http_status:404
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	stubCommandRun(t)
+	origVerify := verifyCloudflareDNSRecordFunc
+	t.Cleanup(func() { verifyCloudflareDNSRecordFunc = origVerify })
+	var verified []string
+	verifyCloudflareDNSRecordFunc = func(host string, state *CloudflareState, client *CloudflareClient) (string, error) {
+		verified = append(verified, host)
+		return state.TunnelID + ".cfargotunnel.com", nil
+	}
+
+	apps := []AppConfig{
+		{Repo: "owner/pub", Name: "pub", Tunnel: TunnelPublic, Hosts: []string{"app.example.com"}},
+		{Repo: "owner/priv", Name: "priv", Tunnel: TunnelPrivate, Hosts: []string{"priv.corp.ts.net"}},
+	}
+	var out bytes.Buffer
+	if !doctorCloudflare(&out, apps, apps) {
+		t.Fatalf("expected doctorCloudflare to pass for mixed public/private apps:\n%s", out.String())
+	}
+	if len(verified) != 1 || verified[0] != "app.example.com" {
+		t.Fatalf("expected only public host verified by Cloudflare, got %v", verified)
+	}
+	if strings.Contains(out.String(), "priv.corp.ts.net") {
+		t.Fatalf("private host should not appear in Cloudflare checks:\n%s", out.String())
+	}
+}

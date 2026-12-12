@@ -381,6 +381,9 @@ func TestSetupFlagTakesValue(t *testing.T) {
 		{name: "tailscale auth key", fn: tailscaleFlagTakesValue, arg: "--auth-key", want: true},
 		{name: "tailscale auth key equals", fn: tailscaleFlagTakesValue, arg: "--auth-key=tskey", want: true},
 		{name: "tailscale hostname", fn: tailscaleFlagTakesValue, arg: "--hostname", want: true},
+		{name: "tailscale oauth client id", fn: tailscaleFlagTakesValue, arg: "--oauth-client-id", want: true},
+		{name: "tailscale oauth client secret", fn: tailscaleFlagTakesValue, arg: "--oauth-client-secret", want: true},
+		{name: "tailscale oauth client secret stdin", fn: tailscaleFlagTakesValue, arg: "--oauth-client-secret-stdin", want: false},
 		{name: "tailscale non interactive", fn: tailscaleFlagTakesValue, arg: "--non-interactive", want: false},
 	}
 

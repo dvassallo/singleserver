@@ -145,7 +145,7 @@ var cliCommands = []*command{
 		Args:    []argSpec{{"<github-url>", "HTTPS URL or owner/repo of the GitHub repository"}},
 		Flags: append([]flagSpec{
 			{"--name <name>", "App name override (default derived from the repo)"},
-			{"--domain <host>", "Public domain to route to the app; repeat for several"},
+			{"--domain <host>", "Domain to route to the app (repeat for public apps; at most one .ts.net name for private)"},
 			{"--tunnel <public|private>", "Serve publicly through Cloudflare (default) or only to your tailnet"},
 			{"--env <KEY=value>", "Environment variable stored on the server and injected at deploy; repeat for several"},
 		}, append(appSettingsFlagHelp, flagSpec{"--no-deploy", "Configure without deploying immediately"})...),
