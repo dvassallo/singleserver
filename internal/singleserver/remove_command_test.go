@@ -193,3 +193,27 @@ func TestRemoveDeleteStorageWithExplicitFlags(t *testing.T) {
 		t.Fatalf("expected app config removed, got %#v", config.Apps)
 	}
 }
+
+func TestRollbackRemovedHostsSurfacesFailures(t *testing.T) {
+	original := syncAppDomainFunc
+	t.Cleanup(func() { syncAppDomainFunc = original })
+	var rolledBack []string
+	syncAppDomainFunc = func(app AppConfig, hostname string, add bool, w io.Writer) error {
+		if !add {
+			t.Fatalf("rollback of removal must re-add, got remove for %s", hostname)
+		}
+		rolledBack = append(rolledBack, hostname)
+		if hostname == "b.example.com" {
+			return errors.New("re-add failed")
+		}
+		return nil
+	}
+
+	err := rollbackRemovedHosts(AppConfig{Name: "scoreboard"}, []string{"a.example.com", "b.example.com", "c.example.com"})
+	if err == nil || !strings.Contains(err.Error(), "rollback of b.example.com failed") {
+		t.Fatalf("expected rollback failure surfaced, got: %v", err)
+	}
+	if len(rolledBack) != 3 {
+		t.Fatalf("expected all hosts attempted during rollback, got %v", rolledBack)
+	}
+}

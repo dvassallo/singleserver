@@ -451,7 +451,8 @@ func reportTailscaleKeyExpiry(w io.Writer, status *tailscaleStatus) {
 }
 
 func isTailnetHost(host string) bool {
-	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(host)), ".ts.net")
+	host = strings.ToLower(strings.TrimSpace(host))
+	return strings.HasSuffix(host, ".ts.net") && len(host) > len(".ts.net") && !strings.HasPrefix(host, ".")
 }
 
 func isTailnetURL(rawURL string) bool {

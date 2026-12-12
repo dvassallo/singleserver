@@ -14,8 +14,9 @@ import (
 )
 
 var (
-	repoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
-	namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
+	repoPattern                = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	namePattern                = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
+	privateServiceLabelPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
 type Config struct {
@@ -155,8 +156,8 @@ func (a *AppConfig) Normalize() error {
 			return fmt.Errorf("private tailscale tunnel for %s supports at most one domain: %v", a.Repo, a.Hosts)
 		}
 		for _, host := range a.Hosts {
-			if strings.Contains(host, ".") && !isTailnetHost(host) {
-				return fmt.Errorf("private tailscale tunnel for %s requires a .ts.net domain or a bare name, got %q", a.Repo, host)
+			if err := validatePrivateHost(a.Repo, host); err != nil {
+				return err
 			}
 		}
 	}
@@ -208,6 +209,24 @@ func storageRoot() string {
 }
 
 func (a AppConfig) IsPrivate() bool { return a.Tunnel.IsPrivate() }
+
+func validatePrivateHost(repo, host string) error {
+	lower := strings.ToLower(strings.TrimSpace(host))
+	if !strings.Contains(lower, ".") {
+		if !privateServiceLabelPattern.MatchString(lower) {
+			return fmt.Errorf("private tailscale tunnel for %s requires a valid DNS label or .ts.net domain, got %q", repo, host)
+		}
+		return nil
+	}
+	if !isTailnetHost(lower) {
+		return fmt.Errorf("private tailscale tunnel for %s requires a .ts.net domain or a bare name, got %q", repo, host)
+	}
+	parts := strings.Split(lower, ".")
+	if len(parts) != 4 || !privateServiceLabelPattern.MatchString(parts[0]) || !privateServiceLabelPattern.MatchString(parts[1]) {
+		return fmt.Errorf("private tailscale tunnel for %s requires a <service>.<tailnet>.ts.net domain or a bare name, got %q", repo, host)
+	}
+	return nil
+}
 
 // QualifiedHost expands a private app's bare label into its MagicDNS name.
 func (a AppConfig) QualifiedHost(host string) string {
@@ -399,7 +418,7 @@ func (c *Config) Normalize() error {
 		}
 
 		// Distinct hosts can still collapse to one service name, its first label.
-		if c.Apps[i].IsPrivate() {
+		if c.Apps[i].IsPrivate() && len(c.Apps[i].Hosts) > 0 {
 			serviceKey := tailscaleServiceName(c.Apps[i])
 			if existingRepo := seenServices[serviceKey]; existingRepo != "" {
 				return fmt.Errorf("duplicate tailscale service in config: %s and %s both resolve to svc:%s; give them distinct first domain labels", existingRepo, c.Apps[i].Repo, serviceKey)

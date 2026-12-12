@@ -90,20 +90,14 @@ func cliRemove(args []string, w io.Writer) error {
 	removedHosts := []string{}
 	for _, host := range app.Hosts {
 		if err := syncAppDomainFunc(app, host, false, w); err != nil {
-			for _, removedHost := range removedHosts {
-				_ = syncAppDomainFunc(app, removedHost, true, io.Discard)
-			}
-			return err
+			return errors.Join(err, rollbackRemovedHosts(app, removedHosts))
 		}
 		removedHosts = append(removedHosts, host)
 	}
 
 	config.Apps = append(config.Apps[:index], config.Apps[index+1:]...)
 	if err := writeConfig(configPath, config); err != nil {
-		for _, removedHost := range removedHosts {
-			_ = syncAppDomainFunc(app, removedHost, true, io.Discard)
-		}
-		return err
+		return errors.Join(err, rollbackRemovedHosts(app, removedHosts))
 	}
 	writeCheck(w, app.Name, "config", "ok", configPath, "removed")
 	if err := stopAppContainersFunc(app.Name); err != nil {
@@ -129,4 +123,14 @@ func cliRemove(args []string, w io.Writer) error {
 		writeCheck(w, app.Name, "repo", "kept", app.RepoDir)
 	}
 	return nil
+}
+
+func rollbackRemovedHosts(app AppConfig, hosts []string) error {
+	var errs []error
+	for _, host := range hosts {
+		if err := syncAppDomainFunc(app, host, true, io.Discard); err != nil {
+			errs = append(errs, fmt.Errorf("rollback of %s failed: %w", host, err))
+		}
+	}
+	return errors.Join(errs...)
 }
