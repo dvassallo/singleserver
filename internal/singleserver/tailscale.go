@@ -38,6 +38,8 @@ type tailscaleStatus struct {
 
 var tailscaleFunnelReadyFunc = waitForTailscaleFunnelReady
 
+var tailscaleOAuthStdin io.Reader = os.Stdin
+
 func cliTailscaleConnect(args []string, w io.Writer) error {
 	mode, args, err := commandModeFromArgs(args, tailscaleFlagTakesValue)
 	if err != nil {
@@ -55,34 +57,59 @@ func tailscaleConnect(args []string, w io.Writer) error {
 	hostname := fs.String("hostname", strings.TrimSpace(os.Getenv("SINGLESERVER_TAILSCALE_HOSTNAME")), "Tailscale hostname")
 	oauthID := fs.String("oauth-client-id", "", "tailnet OAuth client ID for managing app services")
 	oauthSecret := fs.String("oauth-client-secret", "", "tailnet OAuth client secret")
+	oauthSecretStdin := fs.Bool("oauth-client-secret-stdin", false, "read tailnet OAuth client secret from stdin")
 	if err := fs.Parse(normalizeFlagArgs(args, tailscaleFlagTakesValue)); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: singleserver connect tailscale [--auth-key <key>] [--hostname <name>] [--oauth-client-id <id> --oauth-client-secret <secret>]")
+		return errors.New("usage: singleserver connect tailscale [--auth-key <key>] [--hostname <name>] [--oauth-client-id <id> --oauth-client-secret-stdin]")
 	}
+	if *oauthSecretStdin && strings.TrimSpace(*oauthSecret) != "" {
+		return errors.New("cannot combine --oauth-client-secret and --oauth-client-secret-stdin")
+	}
+
+	resolvedOAuthID := strings.TrimSpace(*oauthID)
+	if resolvedOAuthID == "" {
+		resolvedOAuthID = strings.TrimSpace(os.Getenv("TAILSCALE_OAUTH_CLIENT_ID"))
+	}
+	resolvedOAuthSecret := strings.TrimSpace(*oauthSecret)
+	if *oauthSecretStdin {
+		raw, err := io.ReadAll(tailscaleOAuthStdin)
+		if err != nil {
+			return err
+		}
+		resolvedOAuthSecret = trimSingleTrailingNewline(string(raw))
+		if strings.ContainsAny(resolvedOAuthSecret, "\r\n") {
+			return errors.New("OAuth client secret cannot contain newlines")
+		}
+		resolvedOAuthSecret = strings.TrimSpace(resolvedOAuthSecret)
+		if resolvedOAuthSecret == "" {
+			return errors.New("OAuth client secret on stdin is empty")
+		}
+	} else if resolvedOAuthSecret == "" {
+		resolvedOAuthSecret = strings.TrimSpace(os.Getenv("TAILSCALE_OAUTH_CLIENT_SECRET"))
+	}
+	if (resolvedOAuthID != "") != (resolvedOAuthSecret != "") {
+		return errors.New("OAuth client ID and secret must be provided together (via TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET, or --oauth-client-id with --oauth-client-secret-stdin)")
+	}
+
 	if err := ensureBaseFiles(); err != nil {
 		return err
 	}
-	if strings.TrimSpace(*oauthID) != "" || strings.TrimSpace(*oauthSecret) != "" {
-		id := strings.TrimSpace(*oauthID)
-		secret := strings.TrimSpace(*oauthSecret)
-		if id == "" || secret == "" {
-			return errors.New("--oauth-client-id and --oauth-client-secret must be provided together")
-		}
-		if _, err := tailscaleAPIToken(id, secret); err != nil {
+	if _, err := commandOutputFunc(5*time.Second, "tailscale", "version"); err != nil {
+		return fmt.Errorf("tailscale is not installed; rerun the Single Server installer: %w", err)
+	}
+	if resolvedOAuthID != "" && resolvedOAuthSecret != "" {
+		if _, err := tailscaleAPIToken(resolvedOAuthID, resolvedOAuthSecret); err != nil {
 			return fmt.Errorf("the OAuth client was rejected by the Tailscale API: %w", err)
 		}
 		state, err := loadTailscaleState()
 		if err != nil {
 			return err
 		}
-		if err := storeTailscaleOAuthClient(state, id, secret, w); err != nil {
+		if err := storeTailscaleOAuthClient(state, resolvedOAuthID, resolvedOAuthSecret, w); err != nil {
 			return err
 		}
-	}
-	if _, err := commandOutputFunc(5*time.Second, "tailscale", "version"); err != nil {
-		return fmt.Errorf("tailscale is not installed; rerun the Single Server installer: %w", err)
 	}
 	if err := commandRunFunc(20*time.Second, "systemctl", "enable", "--now", "tailscaled"); err != nil {
 		return err
@@ -289,7 +316,7 @@ func writeTailscaleState(state *TailscaleState) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(tailscaleStatePath(), append(body, '\n'))
+	return writeFileAtomicMode(tailscaleStatePath(), append(body, '\n'), 0600)
 }
 
 func tailscaleStatePath() string {

@@ -80,8 +80,9 @@ var cliCommands = []*command{
 				Flags: []flagSpec{
 					{"--auth-key <key>", "Auth key for an unattended join"},
 					{"--hostname <name>", "Hostname to register on the tailnet"},
-					{"--oauth-client-id <id>", "Tailnet OAuth client for private app services (with --oauth-client-secret)"},
-					{"--oauth-client-secret <secret>", "Secret of the tailnet OAuth client"},
+					{"--oauth-client-id <id>", "Tailnet OAuth client ID for private app services (or set TAILSCALE_OAUTH_CLIENT_ID)"},
+					{"--oauth-client-secret-stdin", "Read the tailnet OAuth client secret from stdin (or set TAILSCALE_OAUTH_CLIENT_SECRET)"},
+					{"--oauth-client-secret <secret>", "Tailnet OAuth client secret (prefer TAILSCALE_OAUTH_CLIENT_SECRET or --oauth-client-secret-stdin)"},
 				},
 			},
 			{

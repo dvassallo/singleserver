@@ -54,7 +54,7 @@ func tailscaleAPIToken(clientID, clientSecret string) (string, error) {
 	defer res.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("tailscale oauth token request returned %s: %s", res.Status, strings.TrimSpace(string(body)))
+		return "", fmt.Errorf("tailscale oauth token request returned %s: %s", res.Status, tailscaleAPIErrorMessage(body, clientSecret))
 	}
 	var parsed struct {
 		AccessToken string `json:"access_token"`
@@ -66,6 +66,37 @@ func tailscaleAPIToken(clientID, clientSecret string) (string, error) {
 		return "", errors.New("tailscale oauth token response had no access_token")
 	}
 	return parsed.AccessToken, nil
+}
+
+func tailscaleAPIErrorMessage(body []byte, secrets ...string) string {
+	var apiErr struct {
+		Message          string `json:"message"`
+		Error            string `json:"error"`
+		ErrorDescription string `json:"error_description"`
+	}
+	msg := ""
+	if json.Unmarshal(body, &apiErr) == nil {
+		switch {
+		case strings.TrimSpace(apiErr.Message) != "":
+			msg = strings.TrimSpace(apiErr.Message)
+		case strings.TrimSpace(apiErr.ErrorDescription) != "":
+			msg = strings.TrimSpace(apiErr.ErrorDescription)
+		case strings.TrimSpace(apiErr.Error) != "":
+			msg = strings.TrimSpace(apiErr.Error)
+		}
+	}
+	if msg == "" {
+		msg = compactWhitespace(string(body))
+	}
+	for _, secret := range secrets {
+		if secret != "" {
+			msg = strings.ReplaceAll(msg, secret, "[REDACTED]")
+		}
+	}
+	if len(msg) > 256 {
+		msg = msg[:256] + "..."
+	}
+	return msg
 }
 
 func tailscaleAPIRequest(token, method, path string, payload any) (int, []byte, error) {
@@ -218,7 +249,7 @@ func tailscaleServiceName(app AppConfig) string {
 	return tailscaleServiceNameForHost(host, app.Name)
 }
 
-var errTailscaleOAuthMissing = errors.New("a Tailscale OAuth client (scope: services write) is required for private apps; run `singleserver connect tailscale --oauth-client-id <id> --oauth-client-secret <secret>` or set TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET")
+var errTailscaleOAuthMissing = errors.New("a Tailscale OAuth client (scope: services write) is required for private apps; set TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET and run `singleserver connect tailscale`, or pass `--oauth-client-id <id> --oauth-client-secret-stdin`")
 
 func storeTailscaleOAuthClient(state *TailscaleState, id, secret string, w io.Writer) error {
 	state.OAuthClientID = id
@@ -336,7 +367,7 @@ func doctorTailscaleServices(w io.Writer) {
 	}
 	if _, err := tailscaleAPIToken(clientID, clientSecret); err != nil {
 		writeCheck(w, "tailscale", "oauth", "failed", err.Error(),
-			"private app services cannot be managed; store a working OAuth client with `singleserver connect tailscale --oauth-client-id <id> --oauth-client-secret <secret>`")
+			"private app services cannot be managed; set TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET and run `singleserver connect tailscale`")
 		return
 	}
 	writeCheck(w, "tailscale", "oauth", "ok", "services API reachable")
