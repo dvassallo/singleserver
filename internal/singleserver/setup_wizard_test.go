@@ -32,6 +32,8 @@ func setupWizardEnv(t *testing.T) string {
 	t.Setenv("SINGLESERVER_CONFIG", filepath.Join(dir, "apps.yml"))
 	t.Setenv("CLOUDFLARE_API_TOKEN", "")
 	t.Setenv("TAILSCALE_AUTHKEY", "")
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "")
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "")
 	setBaseDirsForTest(t, dir)
 	stubTailscaleNotRunning(t)
 	return dir

@@ -856,12 +856,16 @@ func appendNodePair(node *yaml.Node, key string, value *yaml.Node) {
 }
 
 func writeFileAtomic(path string, body []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
 	mode := os.FileMode(0600)
 	if stat, err := os.Stat(path); err == nil {
 		mode = stat.Mode().Perm()
+	}
+	return writeFileAtomicMode(path, body, mode)
+}
+
+func writeFileAtomicMode(path string, body []byte, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
 	if err != nil {

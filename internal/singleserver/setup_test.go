@@ -43,6 +43,8 @@ func TestTailscaleConnectStoresHostname(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("SINGLESERVER_STATE_DIR", dir)
 	t.Setenv("SINGLESERVER_CONFIG", filepath.Join(dir, "apps.yml"))
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "")
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "")
 	setBaseDirsForTest(t, dir)
 	originalOutput := commandOutputFunc
 	originalRun := commandRunFunc

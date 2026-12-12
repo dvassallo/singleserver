@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -277,5 +280,185 @@ func TestSyncTailscaleAppDomainRemovalFailsWhenServiceKeepsServing(t *testing.T)
 	}
 	if !strings.Contains(err.Error(), "svc:scores") {
 		t.Fatalf("expected the error to name the service, got: %v", err)
+	}
+}
+
+func TestWriteTailscaleStateEnforces0600Permissions(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SINGLESERVER_STATE_DIR", dir)
+	path := filepath.Join(dir, "tailscale.json")
+	if err := os.WriteFile(path, []byte(`{"hostname":"box.corp.ts.net"}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := writeTailscaleState(&TailscaleState{
+		Hostname:          "box.corp.ts.net",
+		OAuthClientID:     "cid",
+		OAuthClientSecret: "super-secret",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stat, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stat.Mode().Perm() != 0600 {
+		t.Fatalf("tailscale.json permissions = %#o, want 0600", stat.Mode().Perm())
+	}
+}
+
+func TestTailscaleAPITokenRedactsSecretInErrors(t *testing.T) {
+	secret := "tskey-client-topsecret-value"
+	withFakeTailscaleAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "rejected secret "+secret, http.StatusUnauthorized)
+	})
+
+	_, err := tailscaleAPIToken("cid", secret)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("error leaked client secret: %v", err)
+	}
+	if !strings.Contains(err.Error(), "[REDACTED]") {
+		t.Fatalf("expected redacted marker, got: %v", err)
+	}
+}
+
+func TestTailscaleConnectStoresOAuthFromEnvAndStdin(t *testing.T) {
+	cases := []struct {
+		name      string
+		envID     string
+		envSecret string
+		stdin     string
+		args      []string
+	}{
+		{
+			name:      "env vars without argv flags",
+			envID:     "env-client-id",
+			envSecret: "env-client-secret",
+		},
+		{
+			name:  "secret from stdin",
+			stdin: "stdin-client-secret\n",
+			args:  []string{"--oauth-client-id", "stdin-client-id", "--oauth-client-secret-stdin"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("SINGLESERVER_STATE_DIR", dir)
+			t.Setenv("SINGLESERVER_CONFIG", filepath.Join(dir, "apps.yml"))
+			t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", tc.envID)
+			t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", tc.envSecret)
+			setBaseDirsForTest(t, dir)
+
+			wantID := tc.envID
+			wantSecret := tc.envSecret
+			if tc.stdin != "" {
+				wantID = "stdin-client-id"
+				wantSecret = "stdin-client-secret"
+			}
+
+			withFakeTailscaleAPI(t, func(w http.ResponseWriter, r *http.Request) {
+				if err := r.ParseForm(); err != nil || r.PostForm.Get("client_id") != wantID || r.PostForm.Get("client_secret") != wantSecret {
+					http.Error(w, "unauthorized", http.StatusUnauthorized)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "tok"})
+			})
+
+			origOut := commandOutputFunc
+			origRun := commandRunFunc
+			origRunW := commandRunToWriterFunc
+			origReady := tailscaleFunnelReadyFunc
+			origInteractive := addPromptInteractiveFunc
+			origStdin := tailscaleOAuthStdin
+			t.Cleanup(func() {
+				commandOutputFunc = origOut
+				commandRunFunc = origRun
+				commandRunToWriterFunc = origRunW
+				tailscaleFunnelReadyFunc = origReady
+				addPromptInteractiveFunc = origInteractive
+				tailscaleOAuthStdin = origStdin
+			})
+			addPromptInteractiveFunc = func() bool { return false }
+			tailscaleOAuthStdin = strings.NewReader(tc.stdin)
+			commandOutputFunc = func(timeout time.Duration, name string, args ...string) (string, error) {
+				switch strings.Join(args, " ") {
+				case "version":
+					return "1.84.0", nil
+				case "status --json":
+					return `{"BackendState":"Running","Self":{"DNSName":"box.corp.ts.net.","HostName":"box","Tags":["tag:singleserver"]}}`, nil
+				default:
+					return "", fmt.Errorf("unexpected: %s %v", name, args)
+				}
+			}
+			commandRunFunc = func(timeout time.Duration, name string, args ...string) error { return nil }
+			commandRunToWriterFunc = func(w io.Writer, timeout time.Duration, name string, args ...string) error { return nil }
+			tailscaleFunnelReadyFunc = func(funnelURL string, timeout time.Duration) error { return nil }
+
+			var out bytes.Buffer
+			if err := cliTailscaleConnect(tc.args, &out); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(out.String(), wantSecret) {
+				t.Fatalf("connect output leaked OAuth secret:\n%s", out.String())
+			}
+
+			state, err := loadTailscaleState()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state.OAuthClientID != wantID || state.OAuthClientSecret != wantSecret {
+				t.Fatalf("stored OAuth credentials = %q/%q, want %q/%q", state.OAuthClientID, state.OAuthClientSecret, wantID, wantSecret)
+			}
+			stat, err := os.Stat(filepath.Join(dir, "tailscale.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stat.Mode().Perm() != 0600 {
+				t.Fatalf("tailscale.json perms = %#o, want 0600", stat.Mode().Perm())
+			}
+		})
+	}
+}
+
+func TestTailscaleConnectRejectsConflictingOrIncompleteOAuthAndMissingBinary(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SINGLESERVER_STATE_DIR", dir)
+	t.Setenv("SINGLESERVER_CONFIG", filepath.Join(dir, "apps.yml"))
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "")
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "")
+	setBaseDirsForTest(t, dir)
+
+	var out bytes.Buffer
+	if err := cliTailscaleConnect([]string{"--oauth-client-id", "id", "--oauth-client-secret", "sec", "--oauth-client-secret-stdin"}, &out); err == nil || !strings.Contains(err.Error(), "cannot combine") {
+		t.Fatalf("expected conflicting flags error, got %v", err)
+	}
+	if err := cliTailscaleConnect([]string{"--oauth-client-id", "id"}, &out); err == nil || !strings.Contains(err.Error(), "together") {
+		t.Fatalf("expected paired credential error, got %v", err)
+	}
+
+	origOut := commandOutputFunc
+	t.Cleanup(func() { commandOutputFunc = origOut })
+	commandOutputFunc = func(timeout time.Duration, name string, args ...string) (string, error) {
+		return "", os.ErrNotExist
+	}
+	withFakeTailscaleAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("should not validate or store OAuth credentials when tailscale is not installed")
+	})
+
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "id")
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "sec")
+	if err := cliTailscaleConnect(nil, &out); err == nil || !strings.Contains(err.Error(), "tailscale is not installed") {
+		t.Fatalf("expected missing tailscale error, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "tailscale.json")); !os.IsNotExist(err) {
+		t.Fatalf("tailscale.json should not have been created when tailscale is missing, err=%v", err)
 	}
 }
