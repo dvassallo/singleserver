@@ -150,6 +150,11 @@ func tailscaleConnect(args []string, w io.Writer) error {
 		writeCheck(w, "tailscale", "ssh", "ok", "-")
 	}
 
+	if externalTriggersEnabled() {
+		writeCheck(w, "tailscale", "funnel", "skipped", "-", "external triggers enabled")
+		return writeTailscaleStateFromStatus(status, "")
+	}
+
 	port := envDefault("SINGLESERVER_PORT", "8787")
 	writeCheck(w, "tailscale", "funnel", "starting", "127.0.0.1:"+port)
 	if err := commandRunToWriterFunc(w, 45*time.Second, "tailscale", "funnel", "--bg", "--yes", port); err != nil {
@@ -341,7 +346,7 @@ func defaultTailscaleAuthKey() string {
 }
 
 func doctorTailscale(w io.Writer, appCount int, hasPrivateApps bool) bool {
-	if externalTriggersEnabled() {
+	if externalTriggersEnabled() && !hasPrivateApps {
 		if status, err := currentTailscaleStatus(); err == nil && tailscaleRunning(status) {
 			writeCheck(w, "tailscale", "status", "ok", tailscaleStatusName(status))
 			reportTailscaleKeyExpiry(w, status)
@@ -352,16 +357,16 @@ func doctorTailscale(w io.Writer, appCount int, hasPrivateApps bool) bool {
 	}
 	if _, err := commandOutputFunc(5*time.Second, "tailscale", "version"); err != nil {
 		status := "pending"
-		if appCount > 0 {
+		if appCount > 0 || hasPrivateApps {
 			status = "failed"
 		}
 		writeCheck(w, "tailscale", "setup", status, "install Tailscale", err.Error())
-		return appCount == 0
+		return appCount == 0 && !hasPrivateApps
 	}
 	status, err := currentTailscaleStatus()
 	if err != nil || !tailscaleRunning(status) {
 		state := "pending"
-		if appCount > 0 {
+		if appCount > 0 || hasPrivateApps {
 			state = "failed"
 		}
 		if err != nil {
@@ -369,12 +374,26 @@ func doctorTailscale(w io.Writer, appCount int, hasPrivateApps bool) bool {
 		} else {
 			writeCheck(w, "tailscale", "setup", state, "run `tailscale up --ssh`")
 		}
-		return appCount == 0
+		return appCount == 0 && !hasPrivateApps
 	}
 	writeCheck(w, "tailscale", "status", "ok", tailscaleStatusName(status))
 	reportTailscaleKeyExpiry(w, status)
+
+	failed := false
 	if hasPrivateApps {
-		doctorTailscaleServices(w)
+		if len(status.Self.Tags) == 0 {
+			writeCheck(w, "tailscale", "tags", "failed", "untagged",
+				"add "+tailscaleServiceTag+" to this machine in the Tailscale admin console so it can host private app services")
+			failed = true
+		}
+		if !doctorTailscaleServices(w) {
+			failed = true
+		}
+	}
+
+	if externalTriggersEnabled() {
+		writeCheck(w, "tailscale", "funnel", "skipped", "-", "external triggers enabled")
+		return !failed
 	}
 
 	env, _ := loadServiceEnv()
@@ -390,7 +409,7 @@ func doctorTailscale(w io.Writer, appCount int, hasPrivateApps bool) bool {
 			status = "failed"
 		}
 		writeCheck(w, "tailscale", "funnel", status, "run `singleserver connect tailscale`")
-		return appCount == 0
+		return appCount == 0 && !failed
 	}
 	parsed, err := url.Parse(publicURL)
 	if err != nil || parsed.Scheme != "https" || !isTailnetHost(parsed.Hostname()) {
@@ -403,10 +422,10 @@ func doctorTailscale(w io.Writer, appCount int, hasPrivateApps bool) bool {
 			status = "failed"
 		}
 		writeCheck(w, "tailscale", "funnel", status, err.Error())
-		return appCount == 0
+		return appCount == 0 && !failed
 	}
 	writeCheck(w, "tailscale", "funnel", "ok", publicURL)
-	return true
+	return !failed
 }
 
 // tailscaleAdminURL returns the admin-console page for this machine, so we can

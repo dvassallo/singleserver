@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -574,12 +575,24 @@ func TestEnsureTailscaleServicesReadyRespectsNonInteractiveCLIMode(t *testing.T)
 
 	origInteractive := addPromptInteractiveFunc
 	origInput := addPromptInput
+	origOutput := commandOutputFunc
 	t.Cleanup(func() {
 		addPromptInteractiveFunc = origInteractive
 		addPromptInput = origInput
+		commandOutputFunc = origOutput
 	})
 	addPromptInteractiveFunc = func() bool { return true }
 	addPromptInput = strings.NewReader("should-not-be-read\n")
+	commandOutputFunc = func(timeout time.Duration, name string, args ...string) (string, error) {
+		switch strings.Join(args, " ") {
+		case "version":
+			return "1.84.0", nil
+		case "status --json":
+			return `{"BackendState":"Running","Self":{"DNSName":"box.corp.ts.net.","Tags":["tag:singleserver"]}}`, nil
+		default:
+			return "", errors.New("unexpected command")
+		}
+	}
 
 	var out bytes.Buffer
 	err := withCLIMode(cliMode{NonInteractive: true}, func() error {

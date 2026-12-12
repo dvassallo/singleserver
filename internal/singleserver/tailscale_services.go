@@ -279,8 +279,25 @@ func storeTailscaleOAuthClient(state *TailscaleState, id, secret string, w io.Wr
 	return nil
 }
 
+func ensureTailscaleRunningForPrivateApps() (*tailscaleStatus, error) {
+	if _, err := commandOutputFunc(5*time.Second, "tailscale", "version"); err != nil {
+		return nil, fmt.Errorf("private apps require Tailscale, which is not installed (if installed with SINGLESERVER_SKIP_TAILSCALE=1, install Tailscale and run `singleserver connect tailscale`): %w", err)
+	}
+	status, err := currentTailscaleStatus()
+	if err != nil {
+		return nil, fmt.Errorf("private apps require Tailscale to be running; connect Tailscale first with `singleserver connect tailscale`: %w", err)
+	}
+	if !tailscaleRunning(status) {
+		return nil, errors.New("private apps require Tailscale to be connected; run `tailscale up --ssh` and `singleserver connect tailscale` first")
+	}
+	return status, nil
+}
+
 // Prompting stays at command level: syncTailscaleAppDomain must never block on stdin.
 func ensureTailscaleServicesReady(w io.Writer) error {
+	if _, err := ensureTailscaleRunningForPrivateApps(); err != nil {
+		return err
+	}
 	state, err := loadTailscaleState()
 	if err != nil {
 		return err
@@ -316,14 +333,22 @@ func syncTailscaleAppDomain(app AppConfig, hostname string, add bool, w io.Write
 	}
 
 	if add {
+		status, err := ensureTailscaleRunningForPrivateApps()
+		if err != nil {
+			return err
+		}
 		if !strings.Contains(hostname, ".") {
 			return fmt.Errorf("cannot qualify %s: this server's tailnet is unknown; run `singleserver connect tailscale` first", hostname)
 		}
-		if domain := tailnetDomainFromHostname(state.Hostname); domain != "" && !strings.EqualFold(hostname, serviceName+"."+domain) {
+		domain := tailnetDomainFromHostname(state.Hostname)
+		if domain == "" {
+			domain = tailnetDomainFromHostname(tailscaleStatusName(status))
+		}
+		if domain != "" && !strings.EqualFold(hostname, serviceName+"."+domain) {
 			return fmt.Errorf("%s is not on this server's tailnet; the app is served at %s.%s, so use that domain (or none)", hostname, serviceName, domain)
 		}
 
-		if status, err := currentTailscaleStatus(); err == nil && status.Self != nil && len(status.Self.Tags) == 0 {
+		if len(status.Self.Tags) == 0 {
 			return errors.New("this server's Tailscale node has no tags, and only tagged nodes can host Tailscale Services; add " + tailscaleServiceTag + " to this machine in the admin console (Machines -> Edit ACL tags)")
 		}
 	}
@@ -377,19 +402,23 @@ func unserveTailscaleService(appName, serviceName string, w io.Writer) error {
 	return nil
 }
 
-func doctorTailscaleServices(w io.Writer) {
+func doctorTailscaleServices(w io.Writer) bool {
 	state, err := loadTailscaleState()
 	if err != nil {
-		return
+		writeCheck(w, "tailscale", "oauth", "failed", err.Error())
+		return false
 	}
 	clientID, clientSecret := tailscaleOAuthCredentials(state)
 	if clientID == "" || clientSecret == "" {
-		return
+		writeCheck(w, "tailscale", "oauth", "failed", "missing",
+			"set TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET and run `singleserver connect tailscale`")
+		return false
 	}
 	if _, err := tailscaleAPIToken(clientID, clientSecret); err != nil {
 		writeCheck(w, "tailscale", "oauth", "failed", err.Error(),
 			"private app services cannot be managed; set TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET and run `singleserver connect tailscale`")
-		return
+		return false
 	}
 	writeCheck(w, "tailscale", "oauth", "ok", "services API reachable")
+	return true
 }
