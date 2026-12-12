@@ -176,7 +176,25 @@ func ensureVIPService(token, name, comment string) (bool, error) {
 var deleteVIPServiceFunc = deleteVIPService
 
 func deleteVIPService(token, name string) error {
-	status, body, err := tailscaleAPIRequest(token, http.MethodDelete, vipServicePath(name), nil)
+	status, body, err := tailscaleAPIRequest(token, http.MethodGet, vipServicePath(name), nil)
+	if err != nil {
+		return err
+	}
+	switch status {
+	case http.StatusNotFound:
+		return nil
+	case http.StatusOK:
+		var existing vipService
+		if err := json.Unmarshal(body, &existing); err != nil {
+			return fmt.Errorf("reading tailscale service svc:%s: %w", name, err)
+		}
+		if !containsFold(existing.Tags, tailscaleServiceTag) {
+			return fmt.Errorf("refusing to delete tailscale service svc:%s because it was not created by Single Server (missing %s tag)", name, tailscaleServiceTag)
+		}
+	default:
+		return fmt.Errorf("checking tailscale service svc:%s returned HTTP %d: %s", name, status, strings.TrimSpace(string(body)))
+	}
+	status, body, err = tailscaleAPIRequest(token, http.MethodDelete, vipServicePath(name), nil)
 	if err != nil {
 		return err
 	}
@@ -301,7 +319,7 @@ func syncTailscaleAppDomain(app AppConfig, hostname string, add bool, w io.Write
 		if !strings.Contains(hostname, ".") {
 			return fmt.Errorf("cannot qualify %s: this server's tailnet is unknown; run `singleserver connect tailscale` first", hostname)
 		}
-		if domain := tailnetDomainFromHostname(state.Hostname); domain != "" && !strings.HasSuffix(strings.ToLower(hostname), "."+strings.ToLower(domain)) {
+		if domain := tailnetDomainFromHostname(state.Hostname); domain != "" && !strings.EqualFold(hostname, serviceName+"."+domain) {
 			return fmt.Errorf("%s is not on this server's tailnet; the app is served at %s.%s, so use that domain (or none)", hostname, serviceName, domain)
 		}
 
@@ -325,10 +343,13 @@ func syncTailscaleAppDomain(app AppConfig, hostname string, add bool, w io.Write
 		writeCheck(w, app.Name, "tailscale_serve", "configuring", "svc:"+serviceName+" -> 127.0.0.1:80")
 		serveArgs := []string{"serve", "--service=svc:" + serviceName, "--https=443", "http://127.0.0.1:80"}
 		if err := commandRunFunc(30*time.Second, "tailscale", serveArgs...); err != nil {
+			serveErr := fmt.Errorf("failed to serve svc:%s: %w", serviceName, err)
 			if created {
-				_ = deleteVIPServiceFunc(token, serviceName)
+				if delErr := deleteVIPServiceFunc(token, serviceName); delErr != nil {
+					return errors.Join(serveErr, fmt.Errorf("rollback deletion of svc:%s failed: %w", serviceName, delErr))
+				}
 			}
-			return fmt.Errorf("failed to serve svc:%s: %w", serviceName, err)
+			return serveErr
 		}
 
 		writeCheck(w, app.Name, "tailscale_tunnel", "ok", hostname,

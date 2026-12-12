@@ -107,6 +107,12 @@ func cliAdd(args []string, w io.Writer, logger *log.Logger) error {
 		}
 		return err
 	}
+	return withCLIMode(cliMode{NonInteractive: opts.nonInteractive}, func() error {
+		return runAdd(opts, w, logger)
+	})
+}
+
+func runAdd(opts addOptions, w io.Writer, logger *log.Logger) error {
 
 	configPath := envDefault("SINGLESERVER_CONFIG", "/etc/singleserver/apps.yml")
 	config, err := LoadConfig(configPath)
@@ -166,7 +172,7 @@ func cliAdd(args []string, w io.Writer, logger *log.Logger) error {
 	if app.IsPrivate() {
 		service := tailscaleServiceName(app)
 		for _, existing := range config.Apps {
-			if !existing.IsPrivate() || tailscaleServiceName(existing) != service {
+			if !existing.IsPrivate() || len(existing.Hosts) == 0 || tailscaleServiceName(existing) != service {
 				continue
 			}
 			return fmt.Errorf("svc:%s is already served by %s; private apps are named after the first label of their domain, so rerun with a --domain whose first label is unique", service, existing.Repo)
@@ -662,7 +668,14 @@ func (o addOptions) app() (AppConfig, addAppEntry, error) {
 		return AppConfig{}, addAppEntry{}, err
 	}
 	if app.IsPrivate() && len(app.Hosts) == 0 {
-		app.Hosts = []string{app.Name}
+		label := dnsLabelFromAppName(app.Name)
+		if label == "" {
+			return AppConfig{}, addAppEntry{}, fmt.Errorf("cannot derive a Tailscale service name from app name %q; rerun with --domain <name>", app.Name)
+		}
+		app.Hosts = []string{label}
+		if err := app.Normalize(); err != nil {
+			return AppConfig{}, addAppEntry{}, err
+		}
 	}
 	entry := addAppEntry{
 		repo:            app.Repo,
@@ -822,6 +835,7 @@ func (e addAppEntry) isScalar() bool {
 		e.branch == "" &&
 		e.repoDir == "" &&
 		len(e.hosts) == 0 &&
+		!e.tunnel.IsPrivate() &&
 		e.healthcheck == "" &&
 		e.healthcheckPath == "" &&
 		e.runtime == "" &&

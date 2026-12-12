@@ -407,6 +407,9 @@ func TestDomainsRemoveAcceptsQualifiedSpellingOfBareHost(t *testing.T) {
 	if len(config.Apps[0].Hosts) != 0 {
 		t.Fatalf("expected the host removed, got %#v", config.Apps[0].Hosts)
 	}
+	if config.Apps[0].Tunnel != TunnelPrivate {
+		t.Fatalf("expected tunnel: private preserved after removing host, got %q", config.Apps[0].Tunnel)
+	}
 	if config.Apps[0].Healthcheck != "" {
 		t.Fatalf("expected the qualified healthcheck cleared, got %s", config.Apps[0].Healthcheck)
 	}

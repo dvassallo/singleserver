@@ -535,3 +535,60 @@ func TestRollbackSyncedHostsSurfacesFailures(t *testing.T) {
 		t.Fatalf("every host must be attempted even after a failure, got %v", rolledBack)
 	}
 }
+
+func TestAddOptionsPrivateDefaultHostSanitizesDotsAndUnderscores(t *testing.T) {
+	for _, repo := range []string{"acme/my.app", "acme/my_app"} {
+		t.Run(repo, func(t *testing.T) {
+			app, entry, err := (addOptions{repo: repo, tunnel: "private"}).app()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(app.Hosts) != 1 || app.Hosts[0] != "my-app" {
+				t.Fatalf("expected DNS-safe private host, got %#v", app.Hosts)
+			}
+			if len(entry.hosts) != 1 || entry.hosts[0] != "my-app" {
+				t.Fatalf("expected DNS-safe entry host, got %#v", entry.hosts)
+			}
+		})
+	}
+}
+
+func TestAddAppEntryIsScalarFalseForPrivateAppWithoutHosts(t *testing.T) {
+	entry := addAppEntry{repo: "acme/scoreboard", tunnel: TunnelPrivate}
+	if entry.isScalar() {
+		t.Fatal("private app without hosts must not collapse to a scalar YAML entry")
+	}
+	updated, err := appendAppToConfigYAML(nil, entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(updated), "tunnel: private") {
+		t.Fatalf("expected tunnel: private persisted:\n%s", updated)
+	}
+}
+
+func TestEnsureTailscaleServicesReadyRespectsNonInteractiveCLIMode(t *testing.T) {
+	t.Setenv("SINGLESERVER_STATE_DIR", t.TempDir())
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "")
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "")
+
+	origInteractive := addPromptInteractiveFunc
+	origInput := addPromptInput
+	t.Cleanup(func() {
+		addPromptInteractiveFunc = origInteractive
+		addPromptInput = origInput
+	})
+	addPromptInteractiveFunc = func() bool { return true }
+	addPromptInput = strings.NewReader("should-not-be-read\n")
+
+	var out bytes.Buffer
+	err := withCLIMode(cliMode{NonInteractive: true}, func() error {
+		return ensureTailscaleServicesReady(&out)
+	})
+	if !errors.Is(err, errTailscaleOAuthMissing) {
+		t.Fatalf("expected errTailscaleOAuthMissing without prompting, got %v (output:\n%s)", err, out.String())
+	}
+	if out.Len() != 0 {
+		t.Fatalf("expected no interactive prompt output in non-interactive mode, got:\n%s", out.String())
+	}
+}

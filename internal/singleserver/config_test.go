@@ -483,3 +483,33 @@ func TestQualifiedHostsExpandBareLabelsForPrivateAppsOnly(t *testing.T) {
 		t.Fatalf("expected a public host left alone, got %#v", got)
 	}
 }
+
+func TestNormalizeRejectsMalformedPrivateHosts(t *testing.T) {
+	for _, host := range []string{".ts.net", "scores.ts.net", "sub.scores.corp.ts.net", "bad_label", "-scores", "scores-"} {
+		t.Run(host, func(t *testing.T) {
+			app := AppConfig{Repo: "acme/scoreboard", Tunnel: TunnelPrivate, Hosts: []string{host}}
+			if err := app.Normalize(); err == nil {
+				t.Fatalf("expected malformed private host %q to be rejected", host)
+			}
+		})
+	}
+}
+
+func TestLoadConfigAllowsPrivateAppWithoutHostsAlongsideSameNameService(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "apps.yml")
+	body := []byte(`apps:
+  - repo: alice/notes
+    tunnel: private
+  - repo: bob/blog
+    tunnel: private
+    hosts:
+      - notes.corp.ts.net
+`)
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadConfig(path); err != nil {
+		t.Fatalf("a hostless private app should not reserve a Tailscale service name: %v", err)
+	}
+}

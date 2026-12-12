@@ -462,3 +462,116 @@ func TestTailscaleConnectRejectsConflictingOrIncompleteOAuthAndMissingBinary(t *
 		t.Fatalf("tailscale.json should not have been created when tailscale is missing, err=%v", err)
 	}
 }
+
+func TestDeleteVIPServiceRefusesForeignService(t *testing.T) {
+	withFakeTailscaleAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(vipService{Name: "svc:foreign", Tags: []string{"tag:other"}})
+		case http.MethodDelete:
+			t.Fatal("must not delete a foreign Tailscale service")
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	err := deleteVIPService("tok", "foreign")
+	if err == nil || !strings.Contains(err.Error(), "not created by Single Server") {
+		t.Fatalf("expected foreign-service refusal, got: %v", err)
+	}
+}
+
+func TestDeleteVIPServiceDeletesSingleServerOwnedService(t *testing.T) {
+	deleted := false
+	withFakeTailscaleAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(vipService{Name: "svc:app", Tags: []string{tailscaleServiceTag}})
+		case http.MethodDelete:
+			deleted = true
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	if err := deleteVIPService("tok", "app"); err != nil {
+		t.Fatal(err)
+	}
+	if !deleted {
+		t.Fatal("expected DELETE request for Single Server-owned service")
+	}
+}
+
+func TestSyncTailscaleAppDomainRollbackBehaviorOnServeFailure(t *testing.T) {
+	t.Run("surfaces rollback delete error when newly created", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("SINGLESERVER_STATE_DIR", dir)
+		t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "cid")
+		t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "csec")
+		if err := writeTailscaleState(&TailscaleState{Hostname: "box.corp.ts.net"}); err != nil {
+			t.Fatal(err)
+		}
+		withFakeTailscaleAPI(t, func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "tok"})
+		})
+
+		origEnsure := ensureVIPServiceFunc
+		origDelete := deleteVIPServiceFunc
+		origOut := commandOutputFunc
+		t.Cleanup(func() {
+			ensureVIPServiceFunc = origEnsure
+			deleteVIPServiceFunc = origDelete
+			commandOutputFunc = origOut
+		})
+		ensureVIPServiceFunc = func(token, name, comment string) (bool, error) { return true, nil }
+		deleteVIPServiceFunc = func(token, name string) error { return fmt.Errorf("api down") }
+		commandOutputFunc = func(timeout time.Duration, name string, args ...string) (string, error) {
+			return `{"BackendState":"Running","Self":{"DNSName":"box.corp.ts.net.","Tags":["tag:singleserver"]}}`, nil
+		}
+		stubTailscaleServeCommands(t, "serve")
+
+		app := AppConfig{Name: "scoreboard", Tunnel: TunnelPrivate, Hosts: []string{"scoreboard"}}
+		err := syncTailscaleAppDomain(app, "scoreboard", true, &bytes.Buffer{})
+		if err == nil || !strings.Contains(err.Error(), "failed to serve svc:scoreboard") || !strings.Contains(err.Error(), "rollback deletion of svc:scoreboard failed: api down") {
+			t.Fatalf("expected both serve and rollback errors surfaced, got: %v", err)
+		}
+	})
+
+	t.Run("does not delete pre-existing service when serve fails", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("SINGLESERVER_STATE_DIR", dir)
+		t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "cid")
+		t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "csec")
+		if err := writeTailscaleState(&TailscaleState{Hostname: "box.corp.ts.net"}); err != nil {
+			t.Fatal(err)
+		}
+		withFakeTailscaleAPI(t, func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "tok"})
+		})
+
+		origEnsure := ensureVIPServiceFunc
+		origDelete := deleteVIPServiceFunc
+		origOut := commandOutputFunc
+		t.Cleanup(func() {
+			ensureVIPServiceFunc = origEnsure
+			deleteVIPServiceFunc = origDelete
+			commandOutputFunc = origOut
+		})
+		ensureVIPServiceFunc = func(token, name, comment string) (bool, error) { return false, nil }
+		deleteVIPServiceFunc = func(token, name string) error {
+			t.Fatal("must not delete pre-existing service on serve failure")
+			return nil
+		}
+		commandOutputFunc = func(timeout time.Duration, name string, args ...string) (string, error) {
+			return `{"BackendState":"Running","Self":{"DNSName":"box.corp.ts.net.","Tags":["tag:singleserver"]}}`, nil
+		}
+		stubTailscaleServeCommands(t, "serve")
+
+		app := AppConfig{Name: "scoreboard", Tunnel: TunnelPrivate, Hosts: []string{"scoreboard"}}
+		err := syncTailscaleAppDomain(app, "scoreboard", true, &bytes.Buffer{})
+		if err == nil || !strings.Contains(err.Error(), "failed to serve svc:scoreboard") {
+			t.Fatalf("expected serve error, got: %v", err)
+		}
+	})
+}
